@@ -2,20 +2,24 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, borderRadius, spacing, typography } from '../styles/theme';
+import type { MetaFidelidade } from '../services/fidelidade';
 
 type Props = {
-  pontos: number;
-  /** Valor em reais do saldo de crédito já existente no Firestore. */
-  creditoDisponivel?: number;
-  progresso?: number;
+  /**
+   * Crédito de fidelidade em reais, somando os saldos de todos os vendedores
+   * (`usuarios/{uid}.creditosFidelidade`). É a única unidade que o app guarda.
+   */
+  credito: number;
+  /** Meta do vendedor e quanto já foi gasto; sem isso o card mostra só o saldo. */
+  meta?: MetaFidelidade | null;
   onPress?: () => void;
 };
 
-/** Cartão do programa de fidelidade com barra de progresso. */
-export default function LoyaltyCard({ pontos, creditoDisponivel, progresso, onPress }: Props) {
-  const meta = Math.max(10, Math.ceil((pontos || 0) / 10) * 10);
-  const pct = progresso ?? Math.min(1, (pontos || 0) / meta);
-  const cheias = Math.round(pct * 10);
+/** Cartão do programa de fidelidade com a barra de progresso rumo à meta. */
+export default function LoyaltyCard({ credito, meta, onPress }: Props) {
+  const fracao = meta ? meta.fracao : 0;
+  const pct = Math.round(fracao * 100);
+  const cheias = Math.round(fracao * 10);
 
   return (
     <TouchableOpacity activeOpacity={0.9} onPress={onPress} disabled={!onPress}>
@@ -28,12 +32,12 @@ export default function LoyaltyCard({ pontos, creditoDisponivel, progresso, onPr
         <View style={styles.brilho} pointerEvents="none" />
 
         <View style={styles.topo}>
-          <View>
+          <View style={styles.topoTextos}>
             <Text style={styles.kicker}>PROGRAMA DE FIDELIDADE</Text>
-            <Text style={styles.pontosValor}>{pontos || 0}</Text>
-            <Text style={styles.pontosRotulo}>pontos acumulados</Text>
+            <Text style={styles.pontosValor}>R$ {(credito || 0).toFixed(2)}</Text>
+            <Text style={styles.pontosRotulo}>de crédito disponível</Text>
           </View>
-          <Text style={styles.coroa}>👑</Text>
+          <Text style={styles.coroa}>{meta?.liberado ? '👑' : '🔒'}</Text>
         </View>
 
         <View style={styles.barra}>
@@ -43,11 +47,11 @@ export default function LoyaltyCard({ pontos, creditoDisponivel, progresso, onPr
         </View>
 
         <View style={styles.progressoTexto}>
-          <Text style={styles.progressoNum}>{Math.round(pct * 100)}%</Text>
+          <Text style={styles.progressoNum}>{pct}%</Text>
           <Text style={styles.progressoRotulo}>
-            {creditoDisponivel !== undefined
-              ? `R$ ${(creditoDisponivel || 0).toFixed(2)} de crédito disponível`
-              : 'Quanto mais você pede, mais sabor você ganha!'}
+            {meta
+              ? `Faltam R$ ${meta.falta.toFixed(2)} para ganhar R$ ${meta.premio.toFixed(2)}`
+              : 'Faça um pedido para começar a cumprir a meta'}
           </Text>
         </View>
       </LinearGradient>
@@ -77,7 +81,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: spacing.md,
   },
+  topoTextos: { flexShrink: 1 },
   kicker: {
     color: colors.secondary,
     fontSize: 10,

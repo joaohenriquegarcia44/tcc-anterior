@@ -2,13 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db, auth } from '../database/database';
+import { STATUS_VALIDOS } from '../services/statusPedido';
 
-/**
- * Apenas pedidos que realmente viraram venda entram na conta:
- * aguardando_pagamento -> pago -> homologada -> retirado.
- * Cancelados, recusados e incompletos ficam de fora por definição.
- */
-export const STATUS_VALIDOS = ['homologada', 'retirado'];
+export { STATUS_VALIDOS };
 
 /** Janelas oferecidas no seletor de período. */
 export const PERIODOS = [
@@ -170,9 +166,15 @@ export function useVendasLogic(navigation: any) {
       });
 
       setVendas(brutas);
-    } catch (e) {
+    } catch (e: any) {
       console.log('Erro ao carregar vendas:', e);
-      setErro('Não foi possível carregar suas vendas agora.');
+      // O Firestore recusa a consulta enquanto o índice composto não existe;
+      // esconder isso atrás de um "erro genérico" só custava tempo de depuração.
+      const mensagem =
+        typeof e?.message === 'string' && /index|índice/i.test(e.message)
+          ? 'Falta um índice no Firestore para esta consulta. Rode: firebase deploy --only firestore:indexes'
+          : 'Não foi possível carregar suas vendas agora.';
+      setErro(mensagem);
     } finally {
       setCarregando(false);
       setAtualizando(false);
@@ -299,6 +301,36 @@ export function useVendasLogic(navigation: any) {
       .slice(0, 6);
   }, [vendas, dias]);
 
+  /** Mesma origem do topProdutos, mas sem o corte em 6: a pizza precisa do total. */
+  const fatiasProduto = useMemo(() => {
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const inicio = new Date(hoje);
+    inicio.setDate(inicio.getDate() - (dias - 1));
+    const chaveInicio = chaveDia(inicio);
+
+    const mapa = new Map<string, { nome: string; quantidade: number }>();
+
+    vendas.forEach((venda) => {
+      if (venda.chave < chaveInicio) return;
+      Object.entries(venda.itens).forEach(([id, item]) => {
+        const registro = mapa.get(id) || { nome: item.nome, quantidade: 0 };
+        registro.quantidade += item.qtd;
+        mapa.set(id, registro);
+      });
+    });
+
+    return Array.from(mapa.entries())
+      .map(([id, r]) => ({ id, nome: r.nome, quantidade: r.quantidade }))
+      .filter((p) => p.quantidade > 0)
+      .sort((a, b) => b.quantidade - a.quantidade);
+  }, [vendas, dias]);
+
+  const totalItensPeriodo = useMemo(
+    () => fatiasProduto.reduce((soma, f) => soma + f.quantidade, 0),
+    [fatiasProduto]
+  );
+
   const periodo = useMemo(
     () => PERIODOS.find((p) => p.dias === dias) || PERIODOS[1],
     [dias]
@@ -325,5 +357,7 @@ export function useVendasLogic(navigation: any) {
     resumo,
     serie,
     topProdutos,
+    fatiasProduto,
+    totalItensPeriodo,
   };
 }

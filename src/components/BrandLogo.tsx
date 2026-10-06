@@ -9,7 +9,7 @@ type Props = {
   alinhado?: 'center' | 'left';
 };
 
-/** Logo "Al-lanches" com ícone de hambúrguer e o slogan "Sabor no IF". */
+/** Logo "IFaminto" com ícone de hambúrguer e o slogan "Sabor no IF". */
 export default function BrandLogo({ tamanho = 34, mostrarSlogan = true, alinhado = 'center' }: Props) {
   const alinhar: any = alinhado === 'center' ? { alignItems: 'center' } : { alignItems: 'flex-start' };
 

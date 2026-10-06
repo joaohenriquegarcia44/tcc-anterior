@@ -10,6 +10,13 @@ import QRCode from "react-native-qrcode-svg";
 import { useQRCodePedidoLogic } from "../hooks/useQRCodePedidoLogic";
 import { colors } from "../styles/theme";
 
+/** `dataRetirada` pode ser Timestamp, Date ou não existir em pedidos antigos. */
+function formatarRetirada(valor: any): string {
+  if (!valor) return "a combinar";
+  const data = valor.toDate ? valor.toDate() : new Date(valor);
+  return isNaN(data.getTime()) ? "a combinar" : data.toLocaleDateString("pt-BR");
+}
+
 export default function QRCodePedido({ route, navigation }: any) {
   const { pedidos } = useQRCodePedidoLogic(route);
 
@@ -33,10 +40,8 @@ export default function QRCodePedido({ route, navigation }: any) {
           </View>
 
           <Text style={styles.codigoNumerico}>🔢 Código de retirada: {pedido.codigoNumerico}</Text>
-          <Text style={styles.total}>Total: R$ {pedido.total.toFixed(2)}</Text>
-          <Text style={styles.data}>
-            Retirada: {new Date(pedido.dataRetirada).toLocaleDateString("pt-BR")}
-          </Text>
+          <Text style={styles.total}>Total: R$ {Number(pedido.total || 0).toFixed(2)}</Text>
+          <Text style={styles.data}>Retirada: {formatarRetirada(pedido.dataRetirada)}</Text>
         </View>
       ))}
 

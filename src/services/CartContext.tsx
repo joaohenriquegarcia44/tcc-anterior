@@ -19,6 +19,8 @@ interface CartItem {
   imagem: string;
   userId?: string;
   localRetirada?: string;
+  /** Herdado do cardápio: viaja junto até o pedido para virar a previsão de "pronto". */
+  tempoPreparo?: string | number;
   quantidadeDisponivel?: number;
   /** Parcela do desconto de combo que acompanha este item (montado na Home). */
   descontoCombo?: number;
@@ -135,7 +137,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
     const reserva = await reservar(produto, quantidade);
     if (!reserva.ok) {
       const limite = Number(produto.quantidadeDisponivel);
-      if (Number.isFinite(limite)) {
+      // `semEstoque` marca falha de regra/rede: aí não é culpa do estoque.
+      if (!reserva.semEstoque && Number.isFinite(limite)) {
         const restante = Math.max(0, limite - quantidadeAtual);
         Alert.alert(
           "Estoque insuficiente",
@@ -172,6 +175,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           imagem: produto.imagem,
           userId: produto.userId,
           localRetirada: produto.localRetirada || "Local não informado",
+          tempoPreparo: produto.tempoPreparo,
           quantidadeDisponivel: produto.quantidadeDisponivel,
           expiraEm: reserva.expiraEm,
         },
@@ -265,6 +269,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             imagem: produto.imagem,
             userId: produto.userId,
             localRetirada: produto.localRetirada || "Local não informado",
+            tempoPreparo: produto.tempoPreparo,
             quantidadeDisponivel: produto.quantidadeDisponivel,
             descontoCombo: parcela,
             expiraEm,
@@ -310,7 +315,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const reserva = await reservar({ ...item, quantidadeDisponivel: item.quantidadeDisponivel }, delta);
       if (!reserva.ok) {
         const limite = Number(item.quantidadeDisponivel);
-        const restante = Number.isFinite(limite) ? Math.max(0, limite - item.quantidade) : 0;
+        const restante = !reserva.semEstoque && Number.isFinite(limite) ? Math.max(0, limite - item.quantidade) : 0;
         Alert.alert(
           "Estoque insuficiente",
           restante > 0 ? `Apenas ${restante} unidades disponíveis` : "Não há mais unidades disponíveis"

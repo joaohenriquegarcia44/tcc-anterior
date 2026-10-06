@@ -5,13 +5,6 @@ import { auth, db } from '../database/database';
 /** Cache em módulo: as telas de navegação compartilham a mesma consulta. */
 let cache: { uid: string; ehVendedor: boolean } | null = null;
 
-/** Pedidos que o vendedor ainda precisa entregar: pagos, mas não retirados. */
-export const STATUS_ENTREGAR = ['pendente', 'pago', 'homologada'] as const;
-
-export function ehPedidoPendenteDeEntrega(status: string | undefined): boolean {
-  return !!status && (STATUS_ENTREGAR as readonly string[]).includes(status);
-}
-
 /**
  * Diz se o usuário logado vende no app (`usuarios/{uid}.papel === 'admin'`).
  * Usado para esconder abas que não fazem sentido para quem não compra.

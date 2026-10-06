@@ -3,6 +3,15 @@ import { Alert } from 'react-native';
 import { CartContext } from '../services/CartContext';
 import { auth, db } from '../database/database';
 import { collection, addDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
+import {
+  Bonificacao,
+  bonificacaoDe,
+  carregarBonificacoes,
+  creditoDoPedido,
+  progressoDaMeta,
+  somaCreditos,
+  subtotaisPorVendedor,
+} from '../services/fidelidade';
 
 export function useConfirmarPedidoLogic(route: any, navigation: any) {
   const dataRecebida = route.params?.dataRetirada;
@@ -10,30 +19,18 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
   const { cart, marcarComoPedido } = useContext(CartContext);
   const [metodoPagamento] = useState<string>('pix');
   const [userData, setUserData] = useState<any>({});
-  const [pontosUsuario, setPontosUsuario] = useState(0);
   const [usandoPontos, setUsandoPontos] = useState(false);
   const [processandoPix, setProcessandoPix] = useState(false);
-  const [configsVendedores, setConfigsVendedores] = useState<Record<string, { reaisGasto: number; reaisDesconto: number }>>({});
+  const [configsVendedores, setConfigsVendedores] = useState<Record<string, Bonificacao>>({});
   const [creditosFidelidade, setCreditosFidelidade] = useState<Record<string, number>>({});
-
-  // 🔥 Constantes (fallback padrão)
-  const REAIS_POR_PONTO = 5;
-  const DESCONTO_PADRAO = 0.5;
+  /** Gasto acumulado por vendedor: é contra ele que a meta é cumprida. */
+  const [gastosFidelidade, setGastosFidelidade] = useState<Record<string, number>>({});
 
   // 🔥 Vendedores envolvidos neste pedido
   const vendedoresIds = useMemo(() => Array.from(new Set(cart.map((i: any) => i.userId).filter(Boolean))) as string[], [cart]);
 
   // 🔥 Subtotal por vendedor
-  const subtotalPorVendedor = useMemo(() => {
-    const map: Record<string, number> = {};
-    cart.forEach((item: any) => {
-      if (!item.userId) return;
-      const preco = typeof item.preco === 'number' ? item.preco : parseFloat(item.preco);
-      const qtd = typeof item.quantidade === 'number' ? item.quantidade : parseInt(item.quantidade);
-      map[item.userId] = (map[item.userId] || 0) + (isNaN(preco) ? 0 : preco) * (isNaN(qtd) ? 0 : qtd);
-    });
-    return map;
-  }, [cart]);
+  const subtotalPorVendedor = useMemo(() => subtotaisPorVendedor(cart), [cart]);
 
   // 🔥 Valores derivados do carrinho (calculados com useMemo para performance e reatividade)
   const total = useMemo(() => {
@@ -46,15 +43,14 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
   const descontoDisponivelPorVendedor = useMemo(() => {
     const map: Record<string, number> = {};
     vendedoresIds.forEach((vendedorId: string) => {
-      const config = configsVendedores[vendedorId] || { reaisGasto: REAIS_POR_PONTO, reaisDesconto: DESCONTO_PADRAO };
       const subtotal = subtotalPorVendedor[vendedorId] || 0;
       const credit = creditosFidelidade[vendedorId] || 0;
       map[vendedorId] = Math.min(credit, subtotal);
     });
     return map;
-  }, [vendedoresIds, configsVendedores, creditosFidelidade, subtotalPorVendedor]);
+  }, [vendedoresIds, creditosFidelidade, subtotalPorVendedor]);
 
-  const descontoDisponivel = useMemo(() => Object.values(descontoDisponivelPorVendedor).reduce((s, v) => s + (v || 0), 0), [descontoDisponivelPorVendedor]);
+  const descontoDisponivel = useMemo(() => somaCreditos(descontoDisponivelPorVendedor), [descontoDisponivelPorVendedor]);
 
   const descontoPontos = useMemo(() => {
     if (!usandoPontos) return 0;
@@ -78,18 +74,33 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
     [descontoComboPorVendedor]
   );
 
-  // 🔥 Pontos (R$ de crédito) que o cliente ganhará nesta compra por vendedor
+  // 🔥 Crédito (R$) que este pedido rende por vendedor: a meta só fecha quando o
+  // gasto acumulado do cliente passa de `reaisGasto`.
   const bonificacaoGanhadaPorVendedor = useMemo(() => {
     const map: Record<string, number> = {};
     vendedoresIds.forEach((vendedorId: string) => {
-      const config = configsVendedores[vendedorId] || { reaisGasto: REAIS_POR_PONTO, reaisDesconto: DESCONTO_PADRAO };
-      const subtotal = subtotalPorVendedor[vendedorId] || 0;
-      map[vendedorId] = Math.floor(subtotal / config.reaisGasto) * config.reaisDesconto;
+      map[vendedorId] = creditoDoPedido(
+        gastosFidelidade[vendedorId] || 0,
+        subtotalPorVendedor[vendedorId] || 0,
+        bonificacaoDe(vendedorId, configsVendedores)
+      );
     });
     return map;
-  }, [vendedoresIds, configsVendedores, subtotalPorVendedor]);
+  }, [vendedoresIds, gastosFidelidade, subtotalPorVendedor, configsVendedores]);
 
-  const pontosGanhos = useMemo(() => Object.values(bonificacaoGanhadaPorVendedor).reduce((s, v) => s + (v || 0), 0), [bonificacaoGanhadaPorVendedor]);
+  const pontosGanhos = useMemo(() => somaCreditos(bonificacaoGanhadaPorVendedor), [bonificacaoGanhadaPorVendedor]);
+
+  /**
+   * Quanto ainda falta para a meta fechar, já contando este pedido. Só é usado
+   * para explicar o bloqueio: com a meta cumprida existe crédito e o botão aparece.
+   */
+  const faltaParaMeta = useMemo(() => {
+    return vendedoresIds.reduce((soma: number, vendedorId: string) => {
+      const bonificacao = bonificacaoDe(vendedorId, configsVendedores);
+      const gasto = (gastosFidelidade[vendedorId] || 0) + (subtotalPorVendedor[vendedorId] || 0);
+      return soma + progressoDaMeta(gasto, bonificacao).falta;
+    }, 0);
+  }, [vendedoresIds, configsVendedores, gastosFidelidade, subtotalPorVendedor]);
 
   const totalComDesconto = useMemo(() => total - descontoPontos, [total, descontoPontos]);
   const descontoComboTotal = useMemo(() => Math.min(descontoCombo, total), [descontoCombo, total]);
@@ -109,26 +120,9 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
       if (userDoc.exists()) {
         const data = userDoc.data();
         setUserData(data);
-        setPontosUsuario(data.pontos || 0);
-        const creditos = data.creditosFidelidade || {};
-        setCreditosFidelidade(creditos);
-
-        const configs: Record<string, { reaisGasto: number; reaisDesconto: number }> = {};
-        for (const vendedorId of vendedoresIds) {
-          try {
-            const vendedorDoc = await getDoc(doc(db, 'usuarios', vendedorId));
-            if (vendedorDoc.exists()) {
-              const b = vendedorDoc.data().bonificacao;
-              configs[vendedorId] = {
-                reaisGasto: typeof b?.reaisGasto === 'number' ? b.reaisGasto : REAIS_POR_PONTO,
-                reaisDesconto: typeof b?.reaisDesconto === 'number' ? b.reaisDesconto : DESCONTO_PADRAO,
-              };
-            }
-          } catch (error) {
-            console.log(error);
-          }
-        }
-        setConfigsVendedores(configs);
+        setCreditosFidelidade(data.creditosFidelidade || {});
+        setGastosFidelidade(data.gastosFidelidade || {});
+        setConfigsVendedores(await carregarBonificacoes(vendedoresIds));
       }
     } catch (error) {
       console.log(error);
@@ -156,7 +150,12 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
 
   function toggleUsarPontos() {
     if (descontoDisponivel <= 0) {
-      Alert.alert('Sem Crédito', 'Você ainda não tem crédito de fidelidade para usar neste vendedor.');
+      Alert.alert(
+        'Crédito ainda não liberado',
+        faltaParaMeta > 0
+          ? `Gaste mais R$ ${faltaParaMeta.toFixed(2)} para completar a meta e liberar seu crédito de fidelidade.`
+          : 'Você ainda não tem crédito de fidelidade para usar neste pedido.'
+      );
       return;
     }
     setUsandoPontos(!usandoPontos);
@@ -180,13 +179,16 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
     const codigoNumerico = gerarCodigoNumerico();
 
     const creditosAtualizados = { ...creditosFidelidade };
+    const gastosAtualizados = { ...gastosFidelidade };
+    const metasAtualizadas = { ...(userData.metasFidelidade || {}) };
 
     for (const [vendedorId, itens] of pedidosPorVendedor) {
       const idUnico = `${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
       const subtotal = itens.reduce((sum: number, item: any) => sum + (item.preco || 0) * (item.quantidade || 0), 0);
       const descontoVendedor = usandoPontos ? Math.min(creditosAtualizados[vendedorId] || 0, subtotal) : 0;
       const descontoComboVendedor = Math.min(descontoComboPorVendedor[vendedorId] || 0, subtotal);
-      const incremento = bonificacaoGanhadaPorVendedor[vendedorId] || 0;
+      const bonificacao = bonificacaoDe(vendedorId, configsVendedores);
+      const incremento = creditoDoPedido(gastosAtualizados[vendedorId] || 0, subtotal, bonificacao);
 
       const pedido = {
         compradorId: auth.currentUser!.uid,
@@ -199,6 +201,7 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
           quantidade: item.quantidade,
           imagem: item.imagem,
           localRetirada: item.localRetirada || 'Não informado',
+          tempoPreparo: item.tempoPreparo || null,
         })),
         subtotal,
         descontoPontos: descontoVendedor,
@@ -219,10 +222,23 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
 
       const novoCredito = (creditosAtualizados[vendedorId] || 0) - descontoVendedor + incremento;
       creditosAtualizados[vendedorId] = novoCredito;
+
+      // O gasto acumulado é o que cumpre a meta: ele nunca volta, mesmo quando o
+      // cliente gasta o crédito. E a meta do vendedor fica guardada aqui para o
+      // painel mostrar o progresso sem precisar ler o cadastro do vendedor.
+      gastosAtualizados[vendedorId] = (gastosAtualizados[vendedorId] || 0) + subtotal;
+      metasAtualizadas[vendedorId] = {
+        reaisGasto: bonificacao.reaisGasto,
+        reaisDesconto: bonificacao.reaisDesconto,
+      };
     }
 
     const userRef = doc(db, 'usuarios', auth.currentUser!.uid);
-    const updateData: any = { creditosFidelidade: creditosAtualizados };
+    const updateData: any = {
+      creditosFidelidade: creditosAtualizados,
+      gastosFidelidade: gastosAtualizados,
+      metasFidelidade: metasAtualizadas,
+    };
     await updateDoc(userRef, updateData);
 
     return pedidosCriados;
@@ -304,7 +320,6 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
     cart,
     metodoPagamento,
     userData,
-    pontosUsuario,
     usandoPontos,
     descontoDisponivel,
     processandoPix,
@@ -317,8 +332,7 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
     DESCONTO_COMBO: descontoComboTotal,
     TOTAL_COM_DESCONTO: totalComDesconto,
     TOTAL_FINAL: totalFinal,
-    PONTOS_GANHOS: pontosGanhos,
-    REAIS_POR_PONTO,
+    faltaParaMeta,
     dataRetiradaObj,
   };
 }

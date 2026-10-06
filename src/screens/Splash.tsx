@@ -7,7 +7,7 @@ import { colors, fonts, borderRadius, spacing } from '../styles/theme';
 const { width, height } = Dimensions.get('window');
 
 /**
- * Abertura do Al-lanches.
+ * Abertura do IFaminto.
  * Mostra enquanto o Firebase resolve a sessão (ver App.tsx).
  */
 export default function Splash() {
@@ -75,7 +75,7 @@ export default function Splash() {
         </LinearGradient>
 
         <Text style={styles.nome}>
-          Al<Text style={styles.nomeDestaque}>-lanches</Text>
+          IF<Text style={styles.nomeDestaque}>aminto</Text>
         </Text>
 
         <View style={styles.sloganCaixa}>

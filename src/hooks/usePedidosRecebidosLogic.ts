@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Alert } from 'react-native';
 import { query, collection, where, getDocs } from 'firebase/firestore';
 import { db, auth } from '../database/database';
+import { STATUS_ENTREGAR } from '../services/statusPedido';
 
 export function usePedidosRecebidosLogic(navigation: any) {
   const [pedidos, setPedidos] = useState<any[]>([]);
@@ -18,7 +19,7 @@ export function usePedidosRecebidosLogic(navigation: any) {
       const q = query(
         collection(db, 'pedidos'),
         where('vendedorId', '==', auth.currentUser.uid),
-        where('status', 'in', ['pendente', 'pago', 'homologada'])
+        where('status', 'in', [...STATUS_ENTREGAR])
       );
       const querySnapshot = await getDocs(q);
       const pedidosList = querySnapshot.docs.map(doc => ({

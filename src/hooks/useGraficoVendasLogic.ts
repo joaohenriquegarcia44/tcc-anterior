@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db, auth } from '../database/database';
+import { STATUS_VALIDOS } from '../services/statusPedido';
 
 export function useGraficoVendasLogic(navigation: any) {
   const [vendas, setVendas] = useState<{ dia: string; total: number }[]>([]);
@@ -23,7 +24,7 @@ export function useGraficoVendasLogic(navigation: any) {
       const q = query(
         collection(db, 'pedidos'),
         where('vendedorId', '==', auth.currentUser.uid),
-        where('status', 'in', ['homologada', 'retirado']),
+        where('status', 'in', [...STATUS_VALIDOS]),
         where('criadoEm', '>=', dataLimite)
       );
       const snapshot = await getDocs(q);

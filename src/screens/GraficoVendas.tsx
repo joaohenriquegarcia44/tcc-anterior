@@ -1,16 +1,17 @@
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import GraficoVendasArea from '../components/GraficoVendasArea';
+import GraficoVendasBarras from '../components/GraficoBarras';
+import GraficoPizza from '../components/GraficoPizza';
 import LoadingState from '../components/LoadingState';
 import EmptyState from '../components/EmptyState';
 import { colors, borderRadius, spacing, hitSize, shadows } from '../styles/theme';
 import { useVendasLogic, formatarMoeda, PERIODOS } from '../hooks/useVendasLogic';
 
 /**
- * Página de gráficos: a curva de vendas por dia do período, com toque nos
- * pontos para o valor do dia. A tela de Vendas fica só com os números e os
- * produtos, e entra aqui pelo link "Ver gráfico ›".
+ * Página de gráficos do vendedor: barras por dia + pizza de participação.
+ * A curva de linha foi trocada porque não dava para ler venda concentrada em
+ * poucos dias — a barra mostra o tamanho de cada dia direto no olho.
  */
 export default function GraficoVendas({ navigation }: any) {
   const {
@@ -23,6 +24,8 @@ export default function GraficoVendas({ navigation }: any) {
     atualizar,
     resumo,
     serie,
+    fatiasProduto,
+    totalItensPeriodo,
   } = useVendasLogic(navigation);
 
   if (!permitido) {
@@ -110,29 +113,57 @@ export default function GraficoVendas({ navigation }: any) {
           </View>
         </View>
 
-        {/* Gráfico */}
+        {/* Gráfico de barras por dia */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <View style={styles.cardIcone}>
-              <Text style={styles.cardIconeTexto}>📈</Text>
+              <Text style={styles.cardIconeTexto}>📊</Text>
             </View>
-            <Text style={styles.cardTitulo}>Vendas diárias</Text>
+            <Text style={styles.cardTitulo}>Vendas por dia</Text>
           </View>
 
           {temDados ? (
             <>
-              <View style={styles.graficoArea}>
-                <GraficoVendasArea dados={serie} altura={230} />
-              </View>
-              <Text style={styles.dica}>Toque ou arraste sobre o gráfico para ver o dia</Text>
+              <GraficoVendasBarras dados={serie} altura={220} formatarValor={formatarMoeda} />
+              <Text style={styles.dica}>Toque ou arraste sobre as barras para ver o valor do dia</Text>
             </>
           ) : (
             <View style={styles.vazio}>
               <Text style={styles.vazioEmoji}>📊</Text>
               <Text style={styles.vazioTitulo}>Nenhuma venda no período</Text>
               <Text style={styles.vazioTexto}>
-                O gráfico aparece assim que houver pedidos homologados ou retirados.
+                O gráfico aparece assim que houver pedidos retirados no período.
               </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Pizza: qual lanche mais sai */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View style={styles.cardIcone}>
+              <Text style={styles.cardIconeTexto}>🍕</Text>
+            </View>
+            <Text style={styles.cardTitulo}>O que mais sai</Text>
+          </View>
+
+          {fatiasProduto.length > 0 ? (
+            <GraficoPizza
+              fatias={fatiasProduto.map((p) => ({
+                id: p.id,
+                rotulo: p.nome,
+                valor: p.quantidade,
+                detalhe: `${p.quantidade} un`,
+              }))}
+              centroTitulo={`${totalItensPeriodo}`}
+              centroSub="itens vendidos"
+              maximoLegenda={6}
+            />
+          ) : (
+            <View style={styles.vazio}>
+              <Text style={styles.vazioEmoji}>🍔</Text>
+              <Text style={styles.vazioTitulo}>Nenhum item vendido ainda</Text>
+              <Text style={styles.vazioTexto}>A pizza mostra a participação de cada lanche nas vendas.</Text>
             </View>
           )}
         </View>
@@ -196,7 +227,6 @@ const styles = StyleSheet.create({
   cardIconeTexto: { fontSize: 16 },
   cardTitulo: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '800' },
 
-  graficoArea: { marginHorizontal: -spacing.xs },
   dica: { color: colors.textLight, fontSize: 11, textAlign: 'center', marginTop: -spacing.sm },
 
   vazio: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.sm },

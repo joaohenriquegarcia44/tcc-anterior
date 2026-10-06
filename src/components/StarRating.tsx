@@ -58,6 +58,7 @@ const styles = StyleSheet.create({
     color: colors.warning,
   },
   starEmpty: {
-    color: colors.border,
+    // `colors.border` some no fundo escuro e a estrela vazia parecia preta.
+    color: colors.textSecondary,
   },
 });

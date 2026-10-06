@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -15,19 +15,20 @@ import {
   Platform,
 } from "react-native";
 import { auth, db } from "../database/database";
-import { doc, getDoc, updateDoc, setDoc, collection, query, where, getDocs, deleteDoc, orderBy } from "firebase/firestore";
+import { doc, getDoc, updateDoc, setDoc, collection, query, where, getDocs, deleteDoc, orderBy, onSnapshot } from "firebase/firestore";
 import { updatePassword, EmailAuthProvider, reauthenticateWithCredential, signOut, updateProfile } from "firebase/auth";
 import * as ImagePicker from "expo-image-picker";
 import { IMGBB_API_KEY } from "@env";
 import { Ionicons, MaterialIcons, FontAwesome5 } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import FoodImage from "../components/FoodImage";
 import LoyaltyCard from "../components/LoyaltyCard";
 import LoadingState from "../components/LoadingState";
 import BottomNavigation from "../components/BottomNavigation";
 import { colors, spacing, borderRadius, shadows, typography } from "../styles/theme";
 import { abasDoApp } from "../navigation/tabs";
-import { useEhVendedor, ehPedidoPendenteDeEntrega } from "../hooks/useEhVendedor";
+import { useEhVendedor } from "../hooks/useEhVendedor";
+import { ehPedidoConcluido, ehPedidoPago, ehPedidoPendenteDeEntrega, STATUS_VALIDOS } from "../services/statusPedido";
+import { somaCreditos, progressoDoUsuario } from "../services/fidelidade";
 import type { DocumentoFirestore } from "../types/models";
 
 export default function Perfil({ navigation }: any) {
@@ -45,13 +46,90 @@ export default function Perfil({ navigation }: any) {
 
   const [meusLanches, setMeusLanches] = useState<any[]>([]);
   const [pedidosRecebidos, setPedidosRecebidos] = useState<any[]>([]);
+  const [meusPedidos, setMeusPedidos] = useState<any[]>([]);
   const [avaliacoesRecebidas, setAvaliacoesRecebidas] = useState<any[]>([]);
   const [mediaAvaliacaoVendedor, setMediaAvaliacaoVendedor] = useState(0);
-  const [graficos, setGraficos] = useState({
-    pedidosHoje: 0,
-    pedidosSemana: 0,
-    lucroEstimado: 0,
-  });
+  const [pedidosAberto, setPedidosAberto] = useState(false);
+  const [avaliacoesAberto, setAvaliacoesAberto] = useState(false);
+
+  /**
+   * Pedidos que a pessoa fez como comprador. Vale para qualquer usuário, não só
+   * vendedor: é o que alimenta "Compras" e "Gasto" no card de atividade.
+   */
+  useEffect(() => {
+    if (!auth.currentUser) return;
+    const meusPedidosQuery = query(collection(db, "pedidos"), where("compradorId", "==", auth.currentUser.uid));
+    return onSnapshot(
+      meusPedidosQuery,
+      (snap) => setMeusPedidos(snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }))),
+      (error) => console.log("Erro ao acompanhar minhas compras:", error)
+    );
+  }, []);
+
+/**
+   * Atividade do usuário no papel de comprador: quantos pedidos ele fez e
+   * quanto já gastou. O gasto conta tudo que foi pago (`pago` ou já retirado),
+   * porque o dinheiro sai na hora do PIX — esperar a retirada deixaria o card
+   * zerado mesmo com pedido pago. As vendas ficam no card "Desempenho", que só
+   * existe para quem vende.
+   */
+  const atividade = useMemo(() => {
+    const pagos = meusPedidos.filter((p: any) => ehPedidoPago(p.status));
+    const soma = (lista: any[]) => lista.reduce((total, p) => total + (Number(p.total) || 0), 0);
+
+    return {
+      compras: meusPedidos.length,
+      comprasConcluidas: meusPedidos.filter((p: any) => ehPedidoConcluido(p.status)).length,
+      gasto: soma(pagos),
+      cardapio: meusLanches.length,
+    };
+  }, [meusPedidos, meusLanches]);
+
+  /**
+   * Gasto no card: valor cheio em reais, com centavos só quando o total é
+   * pequeno (R$ 0,15). Sem isso o arredondamento escondia valores baixinhos, e
+   * sempre com centavos o número não caberia na coluna do card.
+   */
+  function formatarGasto(valor: number): string {
+    const centavos = valor > 0 && valor < 10;
+    return `R$ ${(Number(valor) || 0).toLocaleString("pt-BR", {
+      minimumFractionDigits: centavos ? 2 : 0,
+      maximumFractionDigits: centavos ? 2 : 0,
+    })}`;
+  }
+
+  /**
+   * Desempenho do vendedor, derivado da lista viva de pedidos: a leitura do QR
+   * muda o status e os números se atualizam sozinhos, sem puxar a tela.
+   * "Arrecadado" é a soma dos valores dos pedidos concluídos — dinheiro que
+   * entrou, não lucro de verdade (custo de produto não é conhecido aqui).
+   */
+  const desempenho = useMemo(() => {
+    const inicioHoje = new Date();
+    inicioHoje.setHours(0, 0, 0, 0);
+    const inicioSemana = new Date(inicioHoje);
+    inicioSemana.setDate(inicioSemana.getDate() - inicioSemana.getDay());
+
+    const vendas = pedidosRecebidos.filter((p: any) => ehPedidoConcluido(p.status));
+    const dataDe = (pedido: any) => pedido.retiradoEm?.toDate?.() ?? pedido.criadoEm?.toDate?.() ?? null;
+
+    const vendasHoje = vendas.filter((p: any) => {
+      const data = dataDe(p);
+      return !!data && data >= inicioHoje;
+    });
+    const vendasSemana = vendas.filter((p: any) => {
+      const data = dataDe(p);
+      return !!data && data >= inicioSemana;
+    });
+    const soma = (lista: any[]) => lista.reduce((total, p) => total + (Number(p.total) || 0), 0);
+
+    return {
+      vendasHoje: vendasHoje.length,
+      vendasSemana: vendasSemana.length,
+      arrecadadoSemana: soma(vendasSemana),
+      arrecadadoTotal: soma(vendas),
+    };
+  }, [pedidosRecebidos]);
 
   useEffect(() => {
     carregarDadosUsuario();
@@ -93,21 +171,6 @@ export default function Perfil({ navigation }: any) {
       const lanchesQuery = query(collection(db, "lanches"), where("userId", "==", auth.currentUser.uid));
       const lanchesSnap = await getDocs(lanchesQuery);
       setMeusLanches(lanchesSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
-
-      const pedidosQuery = query(collection(db, "pedidos"), where("vendedorId", "==", auth.currentUser.uid), orderBy("criadoEm", "desc"));
-      const pedidosSnap = await getDocs(pedidosQuery);
-      const pedidosLista: DocumentoFirestore[] = pedidosSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-      setPedidosRecebidos(pedidosLista);
-
-      const hoje = new Date();
-      hoje.setHours(0, 0, 0, 0);
-      const inicioSemana = new Date(hoje);
-      inicioSemana.setDate(hoje.getDate() - hoje.getDay());
-
-      const pedidosHoje = pedidosLista.filter((p) => p.criadoEm?.toDate() >= hoje && p.status === "finalizado").length;
-      const pedidosSemana = pedidosLista.filter((p) => p.criadoEm?.toDate() >= inicioSemana && p.status === "finalizado").length;
-      const lucroEstimado = pedidosLista.filter((p) => p.status === "finalizado").reduce((sum, p) => sum + p.total, 0);
-      setGraficos({ pedidosHoje, pedidosSemana, lucroEstimado });
 
       const avaliacoesQuery = query(collection(db, "avaliacoes_vendedor"), where("vendedorId", "==", auth.currentUser.uid), orderBy("criadoEm", "desc"));
       const avaliacoesSnap = await getDocs(avaliacoesQuery);
@@ -229,7 +292,7 @@ export default function Perfil({ navigation }: any) {
       const q = query(
         collection(db, "pedidos"),
         where("vendedorId", "==", auth.currentUser.uid),
-        where("status", "in", ["homologada", "retirado"]),
+        where("status", "in", STATUS_VALIDOS),
         where("criadoEm", "<", dataLimite)
       );
       const snapshot = await getDocs(q);
@@ -280,18 +343,50 @@ export default function Perfil({ navigation }: any) {
 
   const isAdmin = useEhVendedor();
 
+  /**
+   * Pedidos do vendedor em tempo real. É o que faz o "Desempenho" e a lista de
+   * pendentes mudarem sozinhos: a leitura do QR chega pelo mesmo caminho que o
+   * webhook do pagamento, sem precisar recarregar a tela.
+   */
+  useEffect(() => {
+    if (!isAdmin || !auth.currentUser) return;
+    const pedidosQuery = query(
+      collection(db, "pedidos"),
+      where("vendedorId", "==", auth.currentUser.uid),
+      orderBy("criadoEm", "desc")
+    );
+    return onSnapshot(
+      pedidosQuery,
+      (snap) => setPedidosRecebidos(snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }))),
+      (error) => console.log("Erro ao acompanhar pedidos:", error)
+    );
+  }, [isAdmin]);
+
+  // Crédito de fidelidade em reais: é o que de fato acumula e é gasto no checkout.
+  const creditoFidelidade = somaCreditos(userData.creditosFidelidade || {});
+  // Meta do vendedor + gasto acumulado: é o que alimenta a barra do card.
+  const metaFidelidade = progressoDoUsuario(userData);
+
   // O vendedor não cancela: só entrega. A lista mostra o que ainda está com ele.
   const pedidosPendentes = pedidosRecebidos.filter((p: any) => ehPedidoPendenteDeEntrega(p.status));
 
   function rotuloStatusEntrega(status: string) {
     switch (status) {
       case "pago":
-        return "💰 Pago · preparar";
+        return "💰 Pago";
       case "homologada":
         return "📦 Pronto para retirada";
       default:
         return "⏳ Aguardando pagamento";
     }
+  }
+
+  function nomeDoComprador(pedido: any) {
+    return pedido.compradorNome || (pedido.compradorId ? `Aluno #${pedido.compradorId.slice(-6)}` : "Cliente não informado");
+  }
+
+  function resumoDosItens(pedido: any) {
+    return pedido.lanches?.map((l: any) => `${l.quantidade}x ${l.nome}`).join(", ") || "";
   }
 
   if (loading)
@@ -332,9 +427,9 @@ export default function Perfil({ navigation }: any) {
         <Text style={styles.nome}>{userData.nome || "Aluno IFSul"}</Text>
         <Text style={styles.email}>{auth.currentUser?.email}</Text>
 
-        {userData.pontos > 0 && (
+        {creditoFidelidade > 0 && (
           <View style={styles.pontosChip}>
-            <Text style={styles.pontosChipTexto}>👑 {userData.pontos} pontos</Text>
+            <Text style={styles.pontosChipTexto}>👑 R$ {creditoFidelidade.toFixed(2)} de crédito</Text>
           </View>
         )}
       </View>
@@ -405,7 +500,8 @@ export default function Perfil({ navigation }: any) {
             </View>
 
             <LoyaltyCard
-              pontos={Number(userData.pontos) || 0}
+              credito={creditoFidelidade}
+              meta={metaFidelidade}
               onPress={() => navigation.navigate("Fidelidade")}
             />
 
@@ -413,18 +509,24 @@ export default function Perfil({ navigation }: any) {
               <Text style={styles.cardTitle}>📊 Sua atividade</Text>
               <View style={styles.statsGrid}>
                 <View style={styles.statItem}>
-                  <Text style={styles.statNumber}>{pedidosRecebidos.length}</Text>
-                  <Text style={styles.statLabel}>Compras</Text>
+                  <Text style={styles.statNumber}>{atividade.compras}</Text>
+                  <Text style={styles.statLabel}>{atividade.compras === 1 ? "Compra" : "Compras"}</Text>
                 </View>
                 <View style={styles.statItem}>
-                  <Text style={styles.statNumber}>{meusLanches.length}</Text>
-                  <Text style={styles.statLabel}>Vendas</Text>
+                  <Text style={styles.statNumber} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                    {formatarGasto(atividade.gasto)}
+                  </Text>
+                  <Text style={styles.statLabel}>Gasto</Text>
                 </View>
                 <View style={styles.statItem}>
                   <Text style={styles.statNumber}>⭐ {mediaAvaliacaoVendedor.toFixed(1)}</Text>
                   <Text style={styles.statLabel}>Avaliação</Text>
                 </View>
               </View>
+              <Text style={styles.statsRodape}>
+                {atividade.comprasConcluidas} compra{atividade.comprasConcluidas === 1 ? "" : "s"} já retirada{atividade.comprasConcluidas === 1 ? "" : "s"}
+                {isAdmin ? ` · ${atividade.cardapio} lanche${atividade.cardapio === 1 ? "" : "s"} no cardápio` : ""}
+              </Text>
             </View>
 
             {isAdmin && (
@@ -471,92 +573,125 @@ export default function Perfil({ navigation }: any) {
                   <Text style={styles.cardTitle}>📈 Desempenho</Text>
                   <View style={styles.metricsContainer}>
                     <View style={styles.metricCard}>
-                      <Text style={styles.metricValue}>{graficos.pedidosHoje}</Text>
-                      <Text style={styles.metricLabel}>Hoje</Text>
+                      <Text style={styles.metricValue}>{desempenho.vendasHoje}</Text>
+                      <Text style={styles.metricLabel}>Vendas hoje</Text>
                     </View>
                     <View style={styles.metricCard}>
-                      <Text style={styles.metricValue}>{graficos.pedidosSemana}</Text>
-                      <Text style={styles.metricLabel}>Semana</Text>
+                      <Text style={styles.metricValue}>{desempenho.vendasSemana}</Text>
+                      <Text style={styles.metricLabel}>Vendas na semana</Text>
                     </View>
                     <View style={styles.metricCard}>
-                      <Text style={styles.metricValue}>R$ {graficos.lucroEstimado}</Text>
-                      <Text style={styles.metricLabel}>Lucro</Text>
+                      <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                        R$ {desempenho.arrecadadoSemana.toFixed(2)}
+                      </Text>
+                      <Text style={styles.metricLabel}>Arrecadado</Text>
                     </View>
                   </View>
+                  <Text style={styles.statsRodape}>
+                    Arrecadado na semana • total acumulado de R$ {desempenho.arrecadadoTotal.toFixed(2)}
+                  </Text>
                 </View>
 
                 <View style={styles.card}>
-                  <View style={styles.cardHeader}>
-                    <Text style={styles.cardTitle}>🍔 Meus Lanches ({meusLanches.length})</Text>
-                    <TouchableOpacity onPress={() => navigation.navigate("CriarLanche")}>
-                      <Text style={styles.addButton}>+ Adicionar</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {meusLanches.map((lanche) => (
-                    <View key={lanche.id} style={styles.lancheItem}>
-                      <FoodImage uri={lanche.imagem} style={styles.lancheImage} radius={borderRadius.md} fallbackIcon="🍔" />
-                      <View style={styles.lancheInfo}>
-                        <Text style={styles.lancheName}>{lanche.nome}</Text>
-                        <Text style={styles.lanchePrice}>R$ {lanche.preco}</Text>
-                        <Text style={styles.lancheOrders}>
-                          {pedidosRecebidos.filter((p) => p.lanches?.some((l: any) => l.id === lanche.id)).length} pedidos
-                        </Text>
-                      </View>
-                      <TouchableOpacity style={styles.editLancheButton} onPress={() => navigation.navigate("EditarLanche", { lanche })}>
-                        <Ionicons name="pencil" size={20} color={colors.info} />
-                      </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.sectionToggle}
+                    onPress={() => setPedidosAberto((aberto) => !aberto)}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: pedidosAberto }}
+                    accessibilityLabel={`Pedidos pendentes, ${pedidosPendentes.length} para entregar`}
+                  >
+                    <View style={styles.sectionToggleTextos}>
+                      <Text style={styles.cardTitle}>📦 Pedidos Pendentes</Text>
+                      <Text style={styles.sectionToggleSub}>
+                        {pedidosPendentes.length} para entregar · toque para ver
+                      </Text>
                     </View>
-                  ))}
-                </View>
+                    <Ionicons
+                      name={pedidosAberto ? "chevron-up" : "chevron-down"}
+                      size={22}
+                      color={colors.primary}
+                    />
+                  </TouchableOpacity>
 
-                <View style={styles.card}>
-                  <View style={styles.cardHeader}>
-                    <Text style={styles.cardTitle}>📦 Pedidos Pendentes</Text>
-                    <Text style={styles.pendingCount}>{pedidosPendentes.length} para entregar</Text>
-                  </View>
-                  {pedidosPendentes.length === 0 ? (
-                    <Text style={styles.emptyText}>Nenhum pedido aguardando entrega 🎉</Text>
-                  ) : (
-                    pedidosPendentes.slice(0, 5).map((pedido: any) => (
-                      <View key={pedido.id} style={styles.pedidoItem}>
-                        <View style={styles.pedidoHeader}>
-                          <Text style={styles.pedidoId}>Pedido #{pedido.id.slice(-6)}</Text>
-                          <Text style={[styles.pedidoStatus, styles.statusPending]}>
-                            {rotuloStatusEntrega(pedido.status)}
-                          </Text>
-                        </View>
-                        <Text style={styles.pedidoDate}>{formatarData(pedido.criadoEm)}</Text>
-                        <Text style={styles.pedidoTotal}>Total: R$ {pedido.total}</Text>
-                        <TouchableOpacity
-                          style={styles.entregarButton}
-                          onPress={() => navigation.navigate("LerQRCode", {
-                            pedidoId: pedido.id,
-                            codigoNumerico: pedido.codigoNumerico,
-                            acao: pedido.status === "homologada" ? "retirar" : "homologar",
-                          })}
-                        >
-                          <Text style={styles.entregarButtonText}>📷 Entregar pedido</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ))
+                  {pedidosAberto && (
+                    <View style={styles.sectionBody}>
+                      {pedidosPendentes.length === 0 ? (
+                        <Text style={styles.emptyText}>Nenhum pedido aguardando entrega 🎉</Text>
+                      ) : (
+                        pedidosPendentes.map((pedido: any) => (
+                          <View key={pedido.id} style={styles.pedidoItem}>
+                            <View style={styles.pedidoHeader}>
+                              <View style={styles.pedidoCliente}>
+                                <Ionicons name="person" size={14} color={colors.primary} />
+                                <Text style={styles.pedidoClienteNome}>{nomeDoComprador(pedido)}</Text>
+                              </View>
+                              <Text style={[styles.pedidoStatus, styles.statusPending]}>
+                                {rotuloStatusEntrega(pedido.status)}
+                              </Text>
+                            </View>
+                            <Text style={styles.pedidoId}>Pedido #{pedido.id.slice(-6)}</Text>
+                            <Text style={styles.pedidoDate}>{formatarData(pedido.criadoEm)}</Text>
+                            {!!resumoDosItens(pedido) && (
+                              <Text style={styles.pedidoItens}>📦 {resumoDosItens(pedido)}</Text>
+                            )}
+                            <Text style={styles.pedidoTotal}>Total: R$ {pedido.total}</Text>
+                            <TouchableOpacity
+                              style={styles.entregarButton}
+                              onPress={() => navigation.navigate("LerQRCode", {
+                                pedidoId: pedido.id,
+                                codigoNumerico: pedido.codigoNumerico,
+                              })}
+                            >
+                              <Text style={styles.entregarButtonText}>📷 Entregar pedido</Text>
+                            </TouchableOpacity>
+                          </View>
+                        ))
+                      )}
+                    </View>
                   )}
                 </View>
 
                 <View style={styles.card}>
-                  <Text style={styles.cardTitle}>⭐ Avaliações dos Clientes</Text>
-                  {avaliacoesRecebidas.length === 0 ? (
-                    <Text style={styles.emptyText}>Nenhuma avaliação recebida ainda</Text>
-                  ) : (
-                    avaliacoesRecebidas.slice(0, 5).map((avaliacao, idx) => (
-                      <View key={idx} style={styles.avaliacaoItem}>
-                        <View style={styles.avaliacaoHeader}>
-                          <Text style={styles.avaliacaoStars}>{"★".repeat(Math.floor(avaliacao.nota))}{"☆".repeat(5 - Math.floor(avaliacao.nota))}</Text>
-                          <Text style={styles.avaliacaoNota}>{avaliacao.nota.toFixed(1)}</Text>
-                        </View>
-                        {avaliacao.comentario && <Text style={styles.avaliacaoComentario}>"{avaliacao.comentario}"</Text>}
-                        <Text style={styles.avaliacaoDate}>{formatarData(avaliacao.criadoEm)}</Text>
-                      </View>
-                    ))
+                  <TouchableOpacity
+                    style={styles.sectionToggle}
+                    onPress={() => setAvaliacoesAberto((aberto) => !aberto)}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: avaliacoesAberto }}
+                    accessibilityLabel={`Avaliações dos clientes, ${avaliacoesRecebidas.length} recebidas`}
+                  >
+                    <View style={styles.sectionToggleTextos}>
+                      <Text style={styles.cardTitle}>⭐ Avaliações dos Clientes</Text>
+                      <Text style={styles.sectionToggleSub}>
+                        {avaliacoesRecebidas.length ? `${avaliacoesRecebidas.length} recebidas` : "nenhuma ainda"}
+                        {avaliacoesRecebidas.length ? " · toque para ver" : ""}
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name={avaliacoesAberto ? "chevron-up" : "chevron-down"}
+                      size={22}
+                      color={colors.primary}
+                    />
+                  </TouchableOpacity>
+
+                  {avaliacoesAberto && (
+                    <View style={styles.sectionBody}>
+                      {avaliacoesRecebidas.length === 0 ? (
+                        <Text style={styles.avaliacaoVazia}>Nenhuma avaliação recebida ainda</Text>
+                      ) : (
+                        avaliacoesRecebidas.map((avaliacao, idx) => (
+                          <View key={idx} style={styles.avaliacaoItem}>
+                            <View style={styles.avaliacaoHeader}>
+                              <Text style={styles.avaliacaoStars}>{"★".repeat(Math.floor(avaliacao.nota))}{"☆".repeat(5 - Math.floor(avaliacao.nota))}</Text>
+                              <Text style={styles.avaliacaoNota}>{avaliacao.nota.toFixed(1)}</Text>
+                            </View>
+                            {avaliacao.comentario && <Text style={styles.avaliacaoComentario}>"{avaliacao.comentario}"</Text>}
+                            <Text style={styles.avaliacaoDate}>{formatarData(avaliacao.criadoEm)}</Text>
+                          </View>
+                        ))
+                      )}
+                    </View>
                   )}
                 </View>
               </>
@@ -682,7 +817,7 @@ const styles = StyleSheet.create({
   statsGrid: { flexDirection: "row", justifyContent: "space-around", marginTop: spacing.md },
   statItem: { alignItems: "center", flex: 1 },
   statNumber: { fontSize: 24, fontWeight: "900", color: colors.primaryText },
-  statLabel: { fontSize: 11, color: colors.textLight, marginTop: 4 },
+  statLabel: { fontSize: 11, color: colors.textSecondary, marginTop: 4, textAlign: "center" },
   adminActionsRow: { flexDirection: "row", gap: spacing.md },
   adminActionCard: { flex: 1, backgroundColor: colors.card, borderRadius: borderRadius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, alignItems: "center", minHeight: 88 },
   adminActionIcon: { width: 44, height: 44, borderRadius: borderRadius.md, justifyContent: "center", alignItems: "center", marginBottom: spacing.sm },
@@ -699,32 +834,50 @@ const styles = StyleSheet.create({
   metricsContainer: { flexDirection: "row", justifyContent: "space-between", marginTop: spacing.md, gap: spacing.sm },
   metricCard: { flex: 1, alignItems: "center", backgroundColor: colors.input, padding: spacing.md, borderRadius: borderRadius.md, borderWidth: 1, borderColor: colors.border },
   metricValue: { fontSize: 18, fontWeight: "800", color: colors.primaryText },
-  metricLabel: { fontSize: 11, color: colors.textLight, marginTop: 5 },
-  addButton: { color: colors.primaryText, fontWeight: "700" },
-  lancheItem: { flexDirection: "row", marginBottom: spacing.md, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
-  lancheImage: { width: 60, height: 60, borderRadius: borderRadius.md },
-  lancheInfo: { flex: 1, marginLeft: spacing.md },
-  lancheName: { fontSize: 15, fontWeight: "600", color: colors.text },
-  lanchePrice: { fontSize: 14, color: colors.primaryText, marginTop: 4, fontWeight: "700" },
-  lancheOrders: { fontSize: 12, color: colors.textLight, marginTop: 4 },
-  editLancheButton: { justifyContent: "center", paddingHorizontal: spacing.md },
+  metricLabel: { fontSize: 11, color: colors.textLight, marginTop: 5, textAlign: "center" },
+  statsRodape: { fontSize: 11, color: colors.textLight, marginTop: spacing.md, textAlign: "center" },
+  sectionToggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md, minHeight: 48 },
+  sectionToggleTextos: { flex: 1 },
+  sectionToggleSub: { fontSize: 12, color: colors.textLight, marginTop: 3 },
+  sectionBody: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
   pedidoItem: { marginBottom: spacing.md, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
-  pedidoHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 5 },
-  pedidoId: { fontSize: 14, fontWeight: "600", color: colors.textSecondary },
+  pedidoHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.sm, marginBottom: 5 },
+  pedidoCliente: { flexDirection: "row", alignItems: "center", gap: 5, flex: 1 },
+  pedidoClienteNome: { fontSize: 15, fontWeight: "700", color: colors.text, flexShrink: 1 },
+  pedidoId: { fontSize: 13, color: colors.textSecondary, fontWeight: "600" },
   pedidoStatus: { fontSize: 12, fontWeight: "600" },
   statusSuccess: { color: colors.success },
   statusPending: { color: colors.warning },
-  pedidoDate: { fontSize: 12, color: colors.textLight, marginBottom: 5 },
+  pedidoDate: { fontSize: 12, color: colors.textLight, marginTop: 3, marginBottom: 5 },
+  pedidoItens: { fontSize: 13, color: colors.textSecondary, marginBottom: 5, lineHeight: 18 },
   pedidoTotal: { fontSize: 14, fontWeight: "700", color: colors.text },
-  pendingCount: { fontSize: 12, color: colors.warning, fontWeight: "700" },
   entregarButton: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", marginTop: spacing.sm, gap: 6, paddingVertical: 10, paddingHorizontal: spacing.lg, backgroundColor: colors.primary, borderRadius: borderRadius.round, minHeight: 40 },
   entregarButtonText: { fontSize: 13, color: colors.white, fontWeight: "700" },
-  avaliacaoItem: { marginBottom: spacing.md, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
-  avaliacaoHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 5 },
-  avaliacaoStars: { fontSize: 15, color: colors.secondary },
-  avaliacaoNota: { fontSize: 13, fontWeight: "700", color: colors.secondary },
-  avaliacaoComentario: { fontSize: 13, color: colors.textSecondary, marginBottom: 5, fontStyle: "italic" },
-  avaliacaoDate: { fontSize: 11, color: colors.textLight },
+// Avaliações com o mesmo tom claro das telas de criar/editar lanche: cada
+    // avaliação é um bloco com fundo próprio, texto branco e nota em destaque.
+    avaliacaoItem: {
+      backgroundColor: colors.input,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      padding: spacing.md,
+      marginBottom: spacing.md,
+    },
+    avaliacaoHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6, gap: spacing.sm },
+    avaliacaoStars: { fontSize: 17, color: colors.secondary, letterSpacing: 2 },
+    avaliacaoNota: {
+      fontSize: 13,
+      fontWeight: "800",
+      color: colors.primaryText,
+      backgroundColor: colors.glowSoft,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 3,
+      borderRadius: borderRadius.round,
+      overflow: "hidden",
+    },
+    avaliacaoComentario: { fontSize: 14, color: colors.text, marginBottom: 6, lineHeight: 20 },
+    avaliacaoDate: { fontSize: 12, color: colors.textSecondary },
+    avaliacaoVazia: { fontSize: 13, color: colors.textSecondary, textAlign: "center", paddingVertical: spacing.md },
   modalContainer: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.overlay },
   modalContent: { backgroundColor: colors.card, borderRadius: borderRadius.xxl, borderWidth: 1, borderColor: colors.border, padding: spacing.xl, width: "90%", ...shadows.large },
   modalTitle: { ...typography.h2, marginBottom: spacing.lg, textAlign: "center" },

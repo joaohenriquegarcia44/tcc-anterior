@@ -90,7 +90,7 @@ export async function reservar(produto: any, quantidade: number): Promise<Result
     // Regras do Firestore ou rede podem impedir a reserva: nesse caso o item
     // entra no carrinho mesmo assim, só sem garantia de estoque.
     console.log('Não foi possível reservar estoque:', error?.message || error);
-    return { ok: false, expiraEm, semEstoque: false };
+    return { ok: true, expiraEm, semEstoque: true };
   }
 
   return { ok: true, expiraEm, semEstoque: false };

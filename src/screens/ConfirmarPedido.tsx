@@ -22,10 +22,10 @@ export default function ConfirmarPedido({ route, navigation }: any) {
     DESCONTO_PONTOS,
     DESCONTO_COMBO,
     TOTAL_FINAL,
-    PONTOS_GANHOS,
     dataRetiradaObj,
     descontoDisponivel,
     usandoPontos,
+    faltaParaMeta,
   } = useConfirmarPedidoLogic(route, navigation);
 
   if (cart.length === 0) {
@@ -78,7 +78,11 @@ export default function ConfirmarPedido({ route, navigation }: any) {
                 R$ {descontoDisponivel.toFixed(2)} de crédito disponível
               </Text>
               <Text style={styles.fidelidadeDescricao}>
-                Ganhe créditos a cada compra (cada vendedor define sua bonificação).
+                {descontoDisponivel > 0
+                  ? "Seu crédito entra como desconto no total abaixo."
+                  : faltaParaMeta > 0
+                    ? `Meta não cumprida ainda: faltam R$ ${faltaParaMeta.toFixed(2)} para liberar seu crédito.`
+                    : "O crédito é liberado quando a meta de compras é cumprida."}
               </Text>
               {descontoDisponivel > 0 && (
                 <TouchableOpacity
@@ -95,9 +99,6 @@ export default function ConfirmarPedido({ route, navigation }: any) {
                 <View style={styles.pontosInfo}>
                   <Text style={styles.pontosInfoText}>
                     Desconto aplicado de R$ {DESCONTO_PONTOS.toFixed(2)}
-                  </Text>
-                  <Text style={styles.pontosInfoText}>
-                    Você ganhará R$ {PONTOS_GANHOS.toFixed(2)} de crédito nesta compra
                   </Text>
                 </View>
               )}
@@ -141,21 +142,6 @@ export default function ConfirmarPedido({ route, navigation }: any) {
             <View style={styles.resumoTotal}>
               <Text style={styles.totalLabel}>TOTAL</Text>
               <Text style={styles.totalValue}>R$ {TOTAL_FINAL.toFixed(2)}</Text>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <View style={styles.pontosGanhosCard}>
-            <View style={styles.pontosGanhosIconContainer}>
-              <Text style={styles.pontosGanhosIcon}>⭐</Text>
-            </View>
-            <View>
-              <Text style={styles.pontosGanhosTitle}>Você ganhará</Text>
-              <Text style={styles.pontosGanhosValor}>{PONTOS_GANHOS} pontos</Text>
-              <Text style={styles.pontosGanhosDescricao}>
-                equivalente a R$ {(PONTOS_GANHOS * 0.10).toFixed(2)} de desconto futuro
-              </Text>
             </View>
           </View>
         </View>
@@ -291,28 +277,6 @@ const styles = StyleSheet.create({
   resumoTotal: { flexDirection: "row", justifyContent: "space-between", marginTop: spacing.sm },
   totalLabel: { fontSize: 18, fontWeight: "bold", color: colors.text },
   totalValue: { fontSize: 22, fontWeight: "bold", color: colors.primaryText },
-  pontosGanhosCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.success + "10",
-    borderRadius: borderRadius.lg,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.success + "20",
-  },
-  pontosGanhosIconContainer: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: colors.success + "20",
-    justifyContent: "center",
-    alignItems: "center",
-    marginRight: spacing.md,
-  },
-  pontosGanhosIcon: { fontSize: 24 },
-  pontosGanhosTitle: { fontSize: 12, color: colors.textSecondary },
-  pontosGanhosValor: { fontSize: 26, fontWeight: "bold", color: colors.success },
-  pontosGanhosDescricao: { fontSize: 11, color: colors.textLight },
   bottomBar: {
     position: "absolute",
     bottom: 0,

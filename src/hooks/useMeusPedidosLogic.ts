@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react';
 import { Alert } from 'react-native';
 import { query, collection, where, getDocs, deleteDoc, doc } from 'firebase/firestore';
 import { db, auth } from '../database/database';
+import { deveAparecerEmMeusPedidos } from '../services/statusPedido';
 import { colors } from "../styles/theme";
+import type { Pedido } from '../types/models';
 
 export function useMeusPedidosLogic(navigation: any) {
   const [pedidos, setPedidos] = useState<any[]>([]);
@@ -23,10 +25,10 @@ export function useMeusPedidosLogic(navigation: any) {
         where("status", "not-in", ["aguardando_pagamento"])
       );
       const querySnapshot = await getDocs(q);
-      const pedidosList = querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
+      // A tipagem no map evita que o `doc.data()` achatado percam os campos gravados.
+      const pedidosList = querySnapshot.docs
+        .map((doc): Pedido => ({ id: doc.id, ...doc.data() }))
+        .filter(deveAparecerEmMeusPedidos);
       setPedidos(pedidosList);
     } catch (error) {
       console.log('Erro ao carregar pedidos:', error);
@@ -49,10 +51,11 @@ export function useMeusPedidosLogic(navigation: any) {
     const statusMap: { [key: string]: string } = {
       pendente: '⏳ Pendente',
       pago: '💳 Pago',
-      homologada: '✅ Compra realizada',
+      homologada: '📦 Pronto para retirada',
       processando: '⚙️ Processando',
       pronto: '✅ Pronto',
       retirado: '🎉 Retirado',
+      finalizado: '🎉 Retirado',
       cancelado: '❌ Cancelado',
     };
     return statusMap[status] || status;
@@ -66,6 +69,7 @@ export function useMeusPedidosLogic(navigation: any) {
       processando: colors.info,
       pronto: colors.success,
       retirado: colors.success,
+      finalizado: colors.success,
       cancelado: colors.danger,
     };
     return colorMap[status] || colors.textLight;

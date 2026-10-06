@@ -4,7 +4,6 @@ import { CartContext } from '../services/CartContext';
 import { auth } from '../database/database';
 
 const TAXA_ENTREGA = 0;
-const DESCONTO_MAXIMO = 5;
 
 export function useCarrinhoLogic(navigation: any) {
   const {
@@ -41,11 +40,6 @@ export function useCarrinhoLogic(navigation: any) {
     setSubtotal(novoSubtotal);
     setDescontoCombo(novoDesconto);
     setTotal(novoSubtotal - novoDesconto + TAXA_ENTREGA);
-  }
-
-  function aplicarDescontoFidelidade(compras: number) {
-    const desconto = Math.floor(compras / 10) * DESCONTO_MAXIMO;
-    return Math.min(desconto, subtotal);
   }
 
   function formatarData(data: Date) {
@@ -96,7 +90,6 @@ export function useCarrinhoLogic(navigation: any) {
     showDatePicker,
     setShowDatePicker,
     calcularTotais,
-    aplicarDescontoFidelidade,
     formatarData,
     onDateChange,
     finalizarPedido,

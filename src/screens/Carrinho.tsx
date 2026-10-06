@@ -22,7 +22,6 @@ export default function Carrinho({ navigation }: any) {
     setDataRetirada,
     showDatePicker,
     setShowDatePicker,
-    aplicarDescontoFidelidade,
     formatarData,
     onDateChange,
     finalizarPedido,
@@ -93,13 +92,6 @@ export default function Carrinho({ navigation }: any) {
           <View style={styles.resumoRow}>
             <Text style={styles.resumoLabel}>🎁 Desconto combo</Text>
             <Text style={styles.resumoDesconto}>- R$ {descontoCombo.toFixed(2)}</Text>
-          </View>
-        )}
-
-        {subtotal > 0 && (
-          <View style={styles.resumoRow}>
-            <Text style={styles.resumoLabel}>Desconto fidelidade</Text>
-            <Text style={styles.resumoDesconto}>- R$ {aplicarDescontoFidelidade(0).toFixed(2)}</Text>
           </View>
         )}
 

@@ -3,11 +3,10 @@ import { Alert } from 'react-native';
 import { useCameraPermissions } from 'expo-camera';
 import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db, auth } from '../database/database';
+import { ehPedidoConcluido, ehPedidoPendenteDeEntrega } from '../services/statusPedido';
 
 export function useLerQRCodeLogic(route: any, navigation: any) {
   const pedidoId = route.params?.pedidoId;
-  const codigoEsperado = route.params?.codigoNumerico;
-  const acao: 'homologar' | 'retirar' = route.params?.acao || 'homologar';
   const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -15,6 +14,11 @@ export function useLerQRCodeLogic(route: any, navigation: any) {
   const [usandoCodigo, setUsandoCodigo] = useState(false);
   const qrLock = useRef(false);
 
+  /**
+   * A leitura do QR é o ato da retirada: o pedido sai da lista de pendentes,
+   * passa a contar no gráfico de vendas e libera a avaliação do comprador.
+   * Por isso não existe mais o passo "homologar" — ler o QR já encerra.
+   */
   async function finalizarPedido(id: string) {
     const pedidoRef = doc(db, 'pedidos', id);
     const pedidoSnap = await getDoc(pedidoRef);
@@ -24,24 +28,16 @@ export function useLerQRCodeLogic(route: any, navigation: any) {
     }
     const pedido = pedidoSnap.data();
 
-    if (acao === 'retirar') {
-      if (pedido.status === 'retirado') {
-        Alert.alert('Aviso', 'Este pedido já foi retirado');
-        return false;
-      }
-      if (pedido.status !== 'homologada') {
-        Alert.alert('Aviso', 'Este pedido ainda não foi homologado');
-        return false;
-      }
-      await updateDoc(pedidoRef, { status: 'retirado', retiradoEm: new Date() });
-      return true;
-    }
-
-    if (pedido.status === 'homologada' || pedido.status === 'retirado') {
-      Alert.alert('Aviso', 'Este pedido já foi homologado');
+    if (ehPedidoConcluido(pedido.status)) {
+      Alert.alert('Aviso', 'Este pedido já foi retirado');
       return false;
     }
-    await updateDoc(pedidoRef, { status: 'homologada' });
+    if (!ehPedidoPendenteDeEntrega(pedido.status)) {
+      Alert.alert('Aviso', 'Este pedido não está pronto para retirada');
+      return false;
+    }
+
+    await updateDoc(pedidoRef, { status: 'retirado', retiradoEm: new Date() });
     return true;
   }
 
@@ -71,8 +67,7 @@ export function useLerQRCodeLogic(route: any, navigation: any) {
       }
       const sucesso = await finalizarPedido(id);
       if (sucesso) {
-        const msg = acao === 'retirar' ? 'Pedido retirado com sucesso!' : 'Compra realizada com sucesso!';
-        Alert.alert('Sucesso', msg);
+        Alert.alert('Sucesso', 'Pedido retirado com sucesso!');
         navigation.goBack();
       } else {
         setScanned(false);
@@ -112,29 +107,20 @@ export function useLerQRCodeLogic(route: any, navigation: any) {
       return;
     }
 
-    if (acao === 'retirar') {
-      if (pedido.status === 'retirado') {
-        Alert.alert('Aviso', 'Este pedido já foi retirado');
-        setLoading(false);
-        return;
-      }
-      if (pedido.status !== 'homologada') {
-        Alert.alert('Aviso', 'Este pedido ainda não foi homologado');
-        setLoading(false);
-        return;
-      }
-      await updateDoc(pedidoRef, { status: 'retirado', retiradoEm: new Date() });
-    } else {
-      if (pedido.status === 'homologada' || pedido.status === 'retirado') {
-        Alert.alert('Aviso', 'Este pedido já foi homologado');
-        setLoading(false);
-        return;
-      }
-      await updateDoc(pedidoRef, { status: 'homologada' });
+    if (ehPedidoConcluido(pedido.status)) {
+      Alert.alert('Aviso', 'Este pedido já foi retirado');
+      setLoading(false);
+      return;
+    }
+    if (!ehPedidoPendenteDeEntrega(pedido.status)) {
+      Alert.alert('Aviso', 'Este pedido não está pronto para retirada');
+      setLoading(false);
+      return;
     }
 
-    const msg = acao === 'retirar' ? 'Pedido retirado com sucesso!' : 'Compra realizada com sucesso!';
-    Alert.alert('Sucesso', msg);
+    await updateDoc(pedidoRef, { status: 'retirado', retiradoEm: new Date() });
+
+    Alert.alert('Sucesso', 'Pedido retirado com sucesso!');
     navigation.goBack();
   }
 
@@ -147,7 +133,6 @@ export function useLerQRCodeLogic(route: any, navigation: any) {
     setCodigoDigitado,
     usandoCodigo,
     setUsandoCodigo,
-    acao,
     /** Pedido escolhido na tela anterior: fica visível durante a leitura. */
     pedidoId,
     handleBarCodeScanned,

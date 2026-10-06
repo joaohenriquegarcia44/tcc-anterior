@@ -11,6 +11,8 @@ export type ItemCarrinho = {
   quantidade: number;
   imagem?: string;
   localRetirada?: string;
+  /** Herdado do cardápio: viaja junto até o pedido para virar a previsão de "pronto". */
+  tempoPreparo?: string | number;
   quantidadeDisponivel?: number;
   /** Epoch ms: quando a linha perde o estoque reservado. */
   expiraEm?: number;

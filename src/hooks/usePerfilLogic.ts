@@ -6,7 +6,7 @@ import { auth, db } from '../database/database';
 import * as ImagePicker from 'expo-image-picker';
 import { IMGBB_API_KEY } from '@env';
 import type { DocumentoFirestore } from "../types/models";
-import { ehPedidoPendenteDeEntrega } from './useEhVendedor';
+import { ehPedidoConcluido, ehPedidoPendenteDeEntrega, STATUS_VALIDOS } from '../services/statusPedido';
 
 export function usePerfilLogic(navigation: any) {
   const [userData, setUserData] = useState<any>({});
@@ -81,9 +81,10 @@ export function usePerfilLogic(navigation: any) {
       const inicioSemana = new Date(hoje);
       inicioSemana.setDate(hoje.getDate() - hoje.getDay());
 
-      const pedidosHoje = pedidosLista.filter((p) => p.criadoEm?.toDate() >= hoje && p.status === 'finalizado').length;
-      const pedidosSemana = pedidosLista.filter((p) => p.criadoEm?.toDate() >= inicioSemana && p.status === 'finalizado').length;
-      const lucroEstimado = pedidosLista.filter((p) => p.status === 'finalizado').reduce((sum, p) => sum + p.total, 0);
+      const concluidos = pedidosLista.filter((p) => ehPedidoConcluido(p.status));
+      const pedidosHoje = concluidos.filter((p) => p.criadoEm?.toDate() >= hoje).length;
+      const pedidosSemana = concluidos.filter((p) => p.criadoEm?.toDate() >= inicioSemana).length;
+      const lucroEstimado = concluidos.reduce((sum, p) => sum + (Number(p.total) || 0), 0);
       setGraficos({ pedidosHoje, pedidosSemana, lucroEstimado });
 
       const avaliacoesQuery = query(collection(db, 'avaliacoes_vendedor'), where('vendedorId', '==', auth.currentUser.uid), orderBy('criadoEm', 'desc'));
@@ -206,7 +207,7 @@ export function usePerfilLogic(navigation: any) {
       const q = query(
         collection(db, 'pedidos'),
         where('vendedorId', '==', auth.currentUser.uid),
-        where('status', 'in', ['homologada', 'retirado']),
+        where('status', 'in', STATUS_VALIDOS),
         where('criadoEm', '<', dataLimite)
       );
       const snapshot = await getDocs(q);

@@ -92,13 +92,16 @@ export default function Produto({ route, navigation }: any) {
     const limiteEstoque = produto.quantidadeDisponivel || 999;
     const quantidadeNoCarrinho = getQuantidadeNoCarrinho(produto.id);
     const limiteRestante = limiteEstoque - quantidadeNoCarrinho;
-    
-    if (quantidade >= limiteRestante) {
-      if (limiteRestante <= 0) {
-        Alert.alert("Estoque insuficiente", "Você já adicionou todas as unidades disponíveis ao carrinho");
-      } else {
-        Alert.alert("Estoque insuficiente", `Apenas ${limiteRestante} unidades disponíveis`);
-      }
+    const aindaCabe = limiteRestante - quantidade;
+
+    // Dá para subir enquanto a próxima unidade couber no estoque restante.
+    if (aindaCabe <= 0) {
+      Alert.alert(
+        "Estoque insuficiente",
+        limiteRestante <= 0
+          ? "Você já adicionou todas as unidades disponíveis ao carrinho"
+          : `Apenas ${limiteRestante} unidades disponíveis`
+      );
       return;
     }
     setQuantidade(quantidade + 1);
