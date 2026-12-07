@@ -2,10 +2,10 @@
  * Status de `pedidos/{id}` e quem depende de cada conjunto.
  *
  * O ciclo tem uma etapa só de venda: o pedido nasce aguardando pagamento, o PIX
- * confirmado vira `pago` e a leitura do QR Code pelo vendedor encerra o
- * pedido como `retirado`. Encerrar na leitura é o que tira o pedido da lista de
- * pendentes, o registra para o gráfico de vendas e libera a avaliação do
- * comprador.
+ * confirmado vira `pago` — a partir daí já é venda, mesmo antes da retirada —
+ * e a leitura do QR Code pelo vendedor encerra o pedido como `retirado`.
+ * A leitura tira o pedido da lista de pendentes e libera a avaliação do
+ * comprador; o faturamento já conta desde o `pago`.
  *
  * `homologada` e `finalizado` são status antigos, de versões anteriores do
  * fluxo, que ainda existem em documentos já gravados — por isso continuam
@@ -22,10 +22,12 @@ export const STATUS_CONCLUIDOS = ['retirado', 'finalizado'] as const;
 export const STATUS_DESCARTADOS = ['aguardando_pagamento', 'cancelado', 'recusado'] as const;
 
 /**
- * Status que contam como venda no dashboard. Inclui `homologada` para que
- * pedidos pagos no fluxo antigo não sumirem do histórico ao migrar.
+ * Status que contam como venda no dashboard. Conta desde o pagamento (`pago`),
+ * pois o dinheiro já entrou, mesmo que o lanche ainda não tenha sido retirado.
+ * `homologada`, `retirado` e `finalizado` cobrem o fluxo atual (pós-pagamento)
+ * e pedidos de versões antigas, para nada sumir do histórico.
  */
-export const STATUS_VALIDOS = [...STATUS_CONCLUIDOS, 'homologada'] as const;
+export const STATUS_VALIDOS = ['pago', ...STATUS_CONCLUIDOS, 'homologada'] as const;
 
 export function ehPedidoPendenteDeEntrega(status: string | undefined): boolean {
   return !!status && (STATUS_ENTREGAR as readonly string[]).includes(status);
@@ -39,8 +41,8 @@ export function ehPedidoConcluido(status: string | undefined): boolean {
 /**
  * Pedido em que o dinheiro realmente saiu do comprador: já passou pelo
  * pagamento (`pago`, ou entregue logo depois). Serve para contar gasto do
- * comprador — que já pagou, mesmo sem ter retirado — e é diferente de venda,
- * que só existe depois da retirada.
+ * comprador e também é o critério de venda do vendedor — o faturamento conta
+ * a partir do pagamento, sem esperar a retirada.
  */
 export function ehPedidoPago(status: string | undefined): boolean {
   return !!status && !(STATUS_DESCARTADOS as readonly string[]).includes(status);

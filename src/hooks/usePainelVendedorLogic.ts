@@ -94,10 +94,10 @@ export function usePainelVendedorLogic(navigation: any) {
   const promocoes = lanches.filter(l => l.promocao === true);
 
   const sections = [
-    { title: '🍔 Salgados', data: salgados, color: colors.category.lanche },
-    { title: '🍰 Doces', data: doces, color: colors.category.doce },
-    { title: '🥤 Bebidas', data: bebidas, color: colors.category.bebida },
-    { title: '🔥 Promoções', data: promocoes, color: colors.category.promocao },
+    { title: '🍔 Salgados', data: salgados, color: colors.primary },
+    { title: '🥤 Bebidas', data: bebidas, color: colors.secondary },
+    { title: '🍰 Doces', data: doces, color: colors.primaryLight },
+    { title: '🔥 Promoções', data: promocoes, color: colors.secondary },
   ].filter(section => section.data.length > 0);
 
   return {

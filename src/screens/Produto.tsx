@@ -34,6 +34,11 @@ export default function Produto({ route, navigation }: any) {
   const precoAtual = produto.promocao && produto.precoPromocional ? produto.precoPromocional : produto.preco;
   const precoOriginal = produto.promocao ? produto.preco : null;
   const descontoPercentual = precoOriginal ? Math.round(((precoOriginal - precoAtual) / precoOriginal) * 100) : 0;
+  const categoriasProduto: string[] = Array.isArray(produto.categorias)
+    ? produto.categorias
+    : produto.categoria
+      ? [produto.categoria]
+      : [];
 
   React.useLayoutEffect(() => {
     navigation.setOptions({ title: produto.nome });
@@ -193,11 +198,18 @@ export default function Produto({ route, navigation }: any) {
 
         <View style={styles.content}>
           <View style={styles.headerInfo}>
-            {produto.categoria && (
-              <View style={[styles.categoriaBadge, { backgroundColor: getCorCategoria(produto.categoria) + "15" }]}>
-                <Text style={[styles.categoriaText, { color: getCorCategoriaTexto(produto.categoria) }]}>
-                  {getNomeCategoria(produto.categoria)}
-                </Text>
+            {categoriasProduto.length > 0 && (
+              <View style={styles.categoriaBadges}>
+                {categoriasProduto.map((categoria) => (
+                  <View
+                    key={categoria}
+                    style={[styles.categoriaBadge, { backgroundColor: getCorCategoria(categoria) + "15" }]}
+                  >
+                    <Text style={[styles.categoriaText, { color: getCorCategoriaTexto(categoria) }]}>
+                      {getNomeCategoria(categoria)}
+                    </Text>
+                  </View>
+                ))}
               </View>
             )}
           </View>
@@ -436,6 +448,7 @@ const styles = StyleSheet.create({
   imagePrice: { fontSize: 28, fontWeight: "bold", color: colors.white, textShadowColor: "rgba(0,0,0,0.5)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   content: { padding: spacing.xl },
   headerInfo: { marginBottom: spacing.md },
+  categoriaBadges: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   categoriaBadge: {
     alignSelf: "flex-start",
     paddingHorizontal: 12,

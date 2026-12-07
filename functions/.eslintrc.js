@@ -9,11 +9,9 @@ module.exports = {
   extends: [
     'eslint:recommended',
   ],
-   rules: {
+  rules: {
     'no-unused-vars': 'off',
     'object-curly-spacing': 'off',
-  },
-  rules: {
     'no-console': 'off',
     'require-jsdoc': 'off',
   },

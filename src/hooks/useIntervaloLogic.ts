@@ -63,14 +63,6 @@ export function intervalosDoDia(diaDaSemana: number): Intervalo[] {
   ];
 }
 
-function proximoDiaUtil(diaDaSemana: number): number {
-  for (let i = 1; i <= 7; i++) {
-    const dia = (diaDaSemana + i) % 7;
-    if (DIAS_UTEIS.includes(dia)) return dia;
-  }
-  return 1;
-}
-
 function minutosAgora(d: Date) {
   return d.getHours() * 60 + d.getMinutes();
 }
@@ -92,39 +84,42 @@ export type EstadoIntervalo = {
 /** Estado do contador para um instante qualquer (função pura, fácil de testar). */
 export function estadoDoIntervalo(agora: Date): EstadoIntervalo {
   const minutos = minutosAgora(agora);
-  const hoje = intervalosDoDia(agora.getDay());
 
-  const atual = hoje.find((i) => minutos >= i.inicio && minutos < i.fim);
-  if (atual) {
-    return {
-      rotulo: atual.rotulo,
-      emIntervalo: true,
-      minutosRestantes: Math.max(0, atual.fim - minutos),
-      hora: formatarHora(atual.inicio),
-      horaFim: formatarHora(atual.fim),
-    };
+  // Intervalos só existem de segunda a sexta. Ao chegar o fim de semana (ou o
+  // fim do dia de sexta), a contagem avança dia a dia pelo tempo real — sábado
+  // e domingo entram como 24h cheias — até o 1º intervalo do próximo dia útil.
+  for (let deslocamento = 0; deslocamento <= 7; deslocamento++) {
+    const grade = intervalosDoDia((agora.getDay() + deslocamento) % 7);
+
+    // Só no dia atual pode haver um intervalo em andamento agora.
+    if (deslocamento === 0) {
+      const atual = grade.find((i) => minutos >= i.inicio && minutos < i.fim);
+      if (atual) {
+        return {
+          rotulo: atual.rotulo,
+          emIntervalo: true,
+          minutosRestantes: Math.max(0, atual.fim - minutos),
+          hora: formatarHora(atual.inicio),
+          horaFim: formatarHora(atual.fim),
+        };
+      }
+    }
+
+    // No dia atual só vale o que ainda vai começar; nos dias seguintes, o 1º.
+    const proximo = grade.find((i) => deslocamento > 0 || i.inicio > minutos);
+    if (proximo) {
+      return {
+        rotulo: proximo.rotulo,
+        emIntervalo: false,
+        minutosRestantes: deslocamento * 24 * 60 + proximo.inicio - minutos,
+        hora: formatarHora(proximo.inicio),
+        horaFim: formatarHora(proximo.fim),
+      };
+    }
   }
 
-  const proximo = hoje.find((i) => i.inicio > minutos);
-  if (proximo) {
-    return {
-      rotulo: proximo.rotulo,
-      emIntervalo: false,
-      minutosRestantes: proximo.inicio - minutos,
-      hora: formatarHora(proximo.inicio),
-      horaFim: formatarHora(proximo.fim),
-    };
-  }
-
-  // Fim do dia (ou fim de semana): conta até o 1º intervalo do próximo dia útil.
-  const primeiro = intervalosDoDia(proximoDiaUtil(agora.getDay()))[0];
-  return {
-    rotulo: primeiro.rotulo,
-    emIntervalo: false,
-    minutosRestantes: 24 * 60 - minutos + primeiro.inicio,
-    hora: formatarHora(primeiro.inicio),
-    horaFim: formatarHora(primeiro.fim),
-  };
+  // Inalcançável: toda semana tem dias úteis. Mantém o retorno tipado.
+  return estadoDoIntervalo(new Date(agora.getTime() + 7 * 24 * 60 * 60 * 1000));
 }
 
 /**

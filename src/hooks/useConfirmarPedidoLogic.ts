@@ -2,7 +2,8 @@ import { useContext, useState, useEffect, useMemo } from 'react';
 import { Alert } from 'react-native';
 import { CartContext } from '../services/CartContext';
 import { auth, db } from '../database/database';
-import { collection, addDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc } from 'firebase/firestore';
+import { EXPO_PUBLIC_API_URL } from '@env';
 import {
   Bonificacao,
   bonificacaoDe,
@@ -13,10 +14,57 @@ import {
   subtotaisPorVendedor,
 } from '../services/fidelidade';
 
+/** URL base das Cloud Functions (o .env traz sem o nome da função). */
+const API_BASE = (
+  EXPO_PUBLIC_API_URL || 'https://us-central1-appcaradasrapaduras.cloudfunctions.net'
+).replace(/\/+$/, '');
+
+function arredondarCentavos(valor: number): number {
+  return Math.round((Number(valor) || 0) * 100) / 100;
+}
+
+/**
+ * Converte o carrinho em itens de pagamento cujo total fecha, centavo a
+ * centavo, com o TOTAL_FINAL. O Mercado Pago cobra a soma de
+ * `preco * quantidade`, então os descontos (combo e fidelidade) precisam ir
+ * embutidos no preço — senão o PIX cobra o valor cheio mesmo com desconto na
+ * tela. Cada linha vira quantidade 1 com o total da linha no título para
+ * manter o detalhe do pedido no checkout.
+ */
+function itensParaPagamento(cart: any[], totalFinal: number) {
+  const subtotal = cart.reduce(
+    (soma, item) => soma + (Number(item.preco) || 0) * (Number(item.quantidade) || 0),
+    0
+  );
+  if (subtotal <= 0) return [];
+
+  const fator = Math.max(0, totalFinal) / subtotal;
+  let acumulado = 0;
+
+  // Linhas que zeraram por completo não vão para o checkout (o Mercado Pago
+  // recusa item de R$ 0,00) e não mudam a soma, já que valem zero.
+  return cart.map((item, indice) => {
+    const quantidade = Number(item.quantidade) || 1;
+    const valorLinha = (Number(item.preco) || 0) * quantidade;
+    const ultimo = indice === cart.length - 1;
+    // A última linha fecha a conta para evitar sobra de centavos no arredondo.
+    const valorComDesconto = ultimo
+      ? arredondarCentavos(totalFinal - acumulado)
+      : arredondarCentavos(valorLinha * fator);
+    acumulado = arredondarCentavos(acumulado + valorComDesconto);
+
+    return {
+      nome: `${quantidade}x ${item.nome}`,
+      quantidade: 1,
+      preco: valorComDesconto,
+    };
+  }).filter((item) => item.preco > 0);
+}
+
 export function useConfirmarPedidoLogic(route: any, navigation: any) {
   const dataRecebida = route.params?.dataRetirada;
 
-  const { cart, marcarComoPedido } = useContext(CartContext);
+  const { cart, marcarComoPedido, finalizarCompra } = useContext(CartContext);
   const [metodoPagamento] = useState<string>('pix');
   const [userData, setUserData] = useState<any>({});
   const [usandoPontos, setUsandoPontos] = useState(false);
@@ -105,7 +153,7 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
   const totalComDesconto = useMemo(() => total - descontoPontos, [total, descontoPontos]);
   const descontoComboTotal = useMemo(() => Math.min(descontoCombo, total), [descontoCombo, total]);
   const totalFinal = useMemo(
-    () => Math.max(0, totalComDesconto - descontoComboTotal),
+    () => arredondarCentavos(Math.max(0, totalComDesconto - descontoComboTotal)),
     [totalComDesconto, descontoComboTotal]
   );
 
@@ -178,17 +226,21 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
     const dataRetirada = calcularDataRetirada();
     const codigoNumerico = gerarCodigoNumerico();
 
-    const creditosAtualizados = { ...creditosFidelidade };
-    const gastosAtualizados = { ...gastosFidelidade };
-    const metasAtualizadas = { ...(userData.metasFidelidade || {}) };
-
     for (const [vendedorId, itens] of pedidosPorVendedor) {
       const idUnico = `${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-      const subtotal = itens.reduce((sum: number, item: any) => sum + (item.preco || 0) * (item.quantidade || 0), 0);
-      const descontoVendedor = usandoPontos ? Math.min(creditosAtualizados[vendedorId] || 0, subtotal) : 0;
-      const descontoComboVendedor = Math.min(descontoComboPorVendedor[vendedorId] || 0, subtotal);
+      const subtotal = arredondarCentavos(
+        itens.reduce((sum: number, item: any) => sum + (item.preco || 0) * (item.quantidade || 0), 0)
+      );
+      const descontoVendedor = usandoPontos
+        ? arredondarCentavos(Math.min(creditosFidelidade[vendedorId] || 0, subtotal))
+        : 0;
+      const descontoComboVendedor = arredondarCentavos(
+        Math.min(descontoComboPorVendedor[vendedorId] || 0, subtotal)
+      );
       const bonificacao = bonificacaoDe(vendedorId, configsVendedores);
-      const incremento = creditoDoPedido(gastosAtualizados[vendedorId] || 0, subtotal, bonificacao);
+      // Crédito que ESTE pedido vai render. Ele só é somado ao saldo quando o
+      // webhook confirmar o pagamento — pedido abandonado não gera pontos.
+      const incremento = creditoDoPedido(gastosFidelidade[vendedorId] || 0, subtotal, bonificacao);
 
       const pedido = {
         compradorId: auth.currentUser!.uid,
@@ -206,10 +258,19 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
         subtotal,
         descontoPontos: descontoVendedor,
         descontoCombo: descontoComboVendedor,
-        total: Math.max(0, subtotal - descontoVendedor - descontoComboVendedor),
+        total: arredondarCentavos(
+          Math.max(0, subtotal - descontoVendedor - descontoComboVendedor)
+        ),
         dataRetirada,
         metodoPagamento,
         pontosGanhos: incremento,
+        // A regra do vendedor viaja no pedido para o webhook creditar com a
+        // meta certa, sem precisar reler o cadastro do vendedor.
+        fidelidadeMeta: {
+          reaisGasto: bonificacao.reaisGasto,
+          reaisDesconto: bonificacao.reaisDesconto,
+        },
+        fidelidadeAplicada: false,
         status: status,
         qrCode: idUnico,
         codigoNumerico,
@@ -219,27 +280,7 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
       };
       const docRef = await addDoc(collection(db, 'pedidos'), pedido);
       pedidosCriados.push({ ...pedido, id: docRef.id });
-
-      const novoCredito = (creditosAtualizados[vendedorId] || 0) - descontoVendedor + incremento;
-      creditosAtualizados[vendedorId] = novoCredito;
-
-      // O gasto acumulado é o que cumpre a meta: ele nunca volta, mesmo quando o
-      // cliente gasta o crédito. E a meta do vendedor fica guardada aqui para o
-      // painel mostrar o progresso sem precisar ler o cadastro do vendedor.
-      gastosAtualizados[vendedorId] = (gastosAtualizados[vendedorId] || 0) + subtotal;
-      metasAtualizadas[vendedorId] = {
-        reaisGasto: bonificacao.reaisGasto,
-        reaisDesconto: bonificacao.reaisDesconto,
-      };
     }
-
-    const userRef = doc(db, 'usuarios', auth.currentUser!.uid);
-    const updateData: any = {
-      creditosFidelidade: creditosAtualizados,
-      gastosFidelidade: gastosAtualizados,
-      metasFidelidade: metasAtualizadas,
-    };
-    await updateDoc(userRef, updateData);
 
     return pedidosCriados;
   }
@@ -263,21 +304,54 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
 
     setProcessandoPix(true);
     try {
+      // Pedido coberto 100% por créditos/combo: não passa pelo PIX nem gera QR.
+      // Cria o pedido normalmente e confirma no servidor (fidelidade + estoque).
+      if (totalFinal <= 0) {
+        const pedidosGratis = await criarPedidoNoFirestore('aguardando_pagamento');
+        const pedidoIdsGratis = pedidosGratis.map((p) => p.id);
+        const token = await auth.currentUser.getIdToken();
+
+        const resposta = await fetch(`${API_BASE}/confirmarPedidoGratis`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ pedidoIds: pedidoIdsGratis }),
+        });
+
+        if (!resposta.ok) {
+          const erro = await resposta.text();
+          throw new Error(`Não foi possível confirmar o pedido gratuito: ${erro || resposta.status}`);
+        }
+
+        await finalizarCompra();
+        Alert.alert(
+          'Pedido confirmado!',
+          'Seu pedido foi coberto pelos créditos de fidelidade e já foi registrado.'
+        );
+        navigation.navigate('Home');
+        return;
+      }
+
       const pedidosCriados = await criarPedidoNoFirestore('aguardando_pagamento');
-      const pedidoId = pedidosCriados[0].id;
+      const pedidoIds = pedidosCriados.map((p) => p.id);
+      const pedidoId = pedidoIds[0];
       const totalValue = totalFinal;
-      const itens = cart.map(i => ({ nome: i.nome, quantidade: i.quantidade, preco: i.preco }));
+      // Preços com combo e fidelidade já embutidos: o PIX cobra o mesmo valor
+      // que aparece na tela, e não o preço cheio dos itens.
+      const itens = itensParaPagamento(cart, totalFinal);
       const email = auth.currentUser.email;
 
       if (!email) {
         throw new Error('Email do usuário não encontrado para pagamento PIX');
       }
 
-      const apiUrl = 'https://us-central1-appcaradasrapaduras.cloudfunctions.net/createPreference';
+      const apiUrl = `${API_BASE}/createPreference`;
       const response = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ total: totalValue, itens, pedidoId, email }),
+        body: JSON.stringify({ total: totalValue, itens, pedidoId, pedidoIds, email }),
       });
 
       if (!response.ok) {
@@ -297,7 +371,7 @@ export function useConfirmarPedidoLogic(route: any, navigation: any) {
           pedidoId: pedidoId,
           // Um pedido por vendedor: a tela do QR precisa de todos para saber
           // quando o carrinho pode ser esvaziado.
-          pedidoIds: pedidosCriados.map((p) => p.id),
+          pedidoIds,
         });
       } else {
         throw new Error('Resposta da API não contém QR Code');

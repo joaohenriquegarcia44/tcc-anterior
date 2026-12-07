@@ -18,6 +18,7 @@ import HeaderVendedor from '../components/HeaderVendedor';
 import FoodImage from '../components/FoodImage';
 import LoadingState from '../components/LoadingState';
 import EmptyState from '../components/EmptyState';
+import EstoqueAlerta from '../components/EstoqueAlerta';
 import { colors, borderRadius, spacing, shadows } from '../styles/theme';
 import { ABAS_VENDEDOR } from '../navigation/tabs';
 import {
@@ -124,12 +125,13 @@ export default function Vendas({ navigation }: any) {
 
   return (
     <View style={styles.tela}>
-      {/* Fecha o menu de período ao tocar fora dele */}
-      {periodoAberto && (
-        <Pressable style={styles.fundoPeriodo} onPress={() => setPeriodoAberto(false)} />
-      )}
-
       <SafeAreaView style={styles.tela} edges={[]}>
+        {/* Fecha o menu de período ao tocar fora dele. Fica dentro da SafeAreaView
+            e abaixo do seletor (z-index menor) para não bloquear o menu. */}
+        {periodoAberto && (
+          <Pressable style={styles.fundoPeriodo} onPress={() => setPeriodoAberto(false)} />
+        )}
+
         <HeaderVendedor navigation={navigation} tela="Vendas" />
 
         <Text style={styles.headerSub}>Acompanhe o desempenho da sua lancheria</Text>
@@ -188,6 +190,8 @@ export default function Vendas({ navigation }: any) {
             />
           }
         >
+          <EstoqueAlerta />
+
           {/* CARD PRINCIPAL — média diária */}
           <Animated.View style={[styles.hero, estiloEntrada]}>
             <LinearGradient

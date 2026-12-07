@@ -1,18 +1,26 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import GraficoVendasBarras from '../components/GraficoBarras';
-import GraficoPizza from '../components/GraficoPizza';
+import RankingProdutos from '../components/RankingProdutos';
+import FaixaSemana from '../components/FaixaSemana';
 import LoadingState from '../components/LoadingState';
 import EmptyState from '../components/EmptyState';
 import { colors, borderRadius, spacing, hitSize, shadows } from '../styles/theme';
 import { useVendasLogic, formatarMoeda, PERIODOS } from '../hooks/useVendasLogic';
+import { SEMANA, type Ticket } from '../services/analiseDemanda';
 
 /**
  * Página de gráficos do vendedor: barras por dia + pizza de participação.
  * A curva de linha foi trocada porque não dava para ler venda concentrada em
  * poucos dias — a barra mostra o tamanho de cada dia direto no olho.
  */
+const TOM_COR: Record<Ticket['tom'], string> = {
+  positivo: colors.success,
+  atencao: colors.warning,
+  neutro: colors.primary,
+};
+
 export default function GraficoVendas({ navigation }: any) {
   const {
     carregando,
@@ -24,9 +32,12 @@ export default function GraficoVendas({ navigation }: any) {
     atualizar,
     resumo,
     serie,
-    fatiasProduto,
-    totalItensPeriodo,
+    topProdutos,
+    analise,
+    diasIncluidos,
+    alternarDiaIncluido,
   } = useVendasLogic(navigation);
+  const [diaSelecionado, setDiaSelecionado] = useState<number | null>(null);
 
   if (!permitido) {
     if (carregando) return <LoadingState mensagem="Validando acesso..." sub="Somente administradores" />;
@@ -50,6 +61,10 @@ export default function GraficoVendas({ navigation }: any) {
   }
 
   const temDados = serie.some((p) => p.valor > 0);
+  const diaInfo =
+    diaSelecionado === null
+      ? null
+      : analise.dias.find((d) => d.dia === diaSelecionado) || null;
 
   return (
     <SafeAreaView style={styles.tela} edges={[]}>
@@ -85,6 +100,37 @@ export default function GraficoVendas({ navigation }: any) {
             );
           })}
         </View>
+
+        {/* Tickets de insight: conclusão pronta em vez de gráfico para interpretar */}
+        {analise.tickets.length > 0 && (
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <View style={styles.cardIcone}>
+                <Text style={styles.cardIconeTexto}>💡</Text>
+              </View>
+              <Text style={styles.cardTitulo}>Insights de demanda</Text>
+            </View>
+            <Text style={styles.legenda}>
+              Baseado nas últimas {Math.max(1, Math.round(analise.historicoDias / 7))} semanas de
+              pedidos retirados.
+            </Text>
+
+            {analise.tickets.map((ticket) => (
+              <View
+                key={ticket.id}
+                style={[styles.ticket, { borderLeftColor: TOM_COR[ticket.tom] }]}
+              >
+                <Text style={styles.ticketTitulo}>
+                  {ticket.emoji} {ticket.titulo}
+                </Text>
+                <Text style={styles.ticketTexto}>{ticket.texto}</Text>
+                {!!ticket.sugestao && (
+                  <Text style={styles.ticketSugestao}>💡 {ticket.sugestao}</Text>
+                )}
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Números do período */}
         <View style={styles.miniRow}>
@@ -138,34 +184,96 @@ export default function GraficoVendas({ navigation }: any) {
           )}
         </View>
 
-        {/* Pizza: qual lanche mais sai */}
+        {/* Faixa de dias: intensidade de demanda + ranking do dia escolhido */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <View style={styles.cardIcone}>
-              <Text style={styles.cardIconeTexto}>🍕</Text>
+              <Text style={styles.cardIconeTexto}>📅</Text>
             </View>
-            <Text style={styles.cardTitulo}>O que mais sai</Text>
+            <Text style={styles.cardTitulo}>Dias da semana</Text>
           </View>
 
-          {fatiasProduto.length > 0 ? (
-            <GraficoPizza
-              fatias={fatiasProduto.map((p) => ({
-                id: p.id,
-                rotulo: p.nome,
-                valor: p.quantidade,
-                detalhe: `${p.quantidade} un`,
-              }))}
-              centroTitulo={`${totalItensPeriodo}`}
-              centroSub="itens vendidos"
-              maximoLegenda={6}
-            />
+          <Text style={styles.filtroLegenda}>
+            Toque nos dias para incluir ou excluir do cálculo.
+          </Text>
+          <View style={styles.filtroLinha}>
+            {SEMANA.map((dia) => {
+              const ativo = diasIncluidos.includes(dia.dia);
+              return (
+                <TouchableOpacity
+                  key={dia.dia}
+                  onPress={() => alternarDiaIncluido(dia.dia)}
+                  activeOpacity={0.85}
+                  style={[styles.filtroChip, ativo && styles.filtroChipAtivo]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: ativo }}
+                  accessibilityLabel={
+                    ativo ? `Remover ${dia.nome} do cálculo` : `Incluir ${dia.nome} no cálculo`
+                  }
+                >
+                  <Text style={[styles.filtroChipTexto, ativo && styles.filtroChipTextoAtivo]}>
+                    {dia.curto}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <FaixaSemana
+            dias={analise.dias}
+            selecionado={diaSelecionado}
+            onSelecionar={(dia) => setDiaSelecionado((atual) => (atual === dia ? null : dia))}
+          />
+
+          {diaInfo ? (
+            diaInfo.incluido ? (
+              <>
+                <Text style={styles.diaTitulo}>
+                  {diaInfo.nome} · média de {diaInfo.mediaItens.toFixed(1)} itens por dia
+                </Text>
+                <RankingProdutos
+                  itens={diaInfo.produtos.slice(0, 5).map((p) => ({
+                    id: p.id,
+                    nome: p.nome,
+                    valor: p.quantidade,
+                    detalhe: `${Math.round(p.participacao * 100)}%`,
+                  }))}
+                  cor={colors.secondary}
+                  vazio="Nenhum item vendido neste dia no período."
+                />
+              </>
+            ) : (
+              <Text style={styles.dica}>
+                {diaInfo.nome} está fora do cálculo. Marque-o acima para incluir.
+              </Text>
+            )
           ) : (
-            <View style={styles.vazio}>
-              <Text style={styles.vazioEmoji}>🍔</Text>
-              <Text style={styles.vazioTitulo}>Nenhum item vendido ainda</Text>
-              <Text style={styles.vazioTexto}>A pizza mostra a participação de cada lanche nas vendas.</Text>
-            </View>
+            <Text style={styles.dica}>
+              Toque em um dia para ver o que mais vende nele.
+              {analise.poucosDados ? ' Há poucas semanas de histórico.' : ''}
+            </Text>
           )}
+        </View>
+
+        {/* Ranking horizontal: substitui a pizza, mais legível com muitos itens */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View style={styles.cardIcone}>
+              <Text style={styles.cardIconeTexto}>🏆</Text>
+            </View>
+            <Text style={styles.cardTitulo}>Top lanches do período</Text>
+          </View>
+
+          <RankingProdutos
+            itens={topProdutos.slice(0, 5).map((p) => ({
+              id: p.id,
+              nome: p.nome,
+              valor: p.quantidade,
+              detalhe: `${p.quantidade} un`,
+            }))}
+            vazio="Nenhum item vendido no período."
+          />
+          <Text style={styles.dica}>Quantidade vendida nos últimos {dias} dias</Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -226,6 +334,39 @@ const styles = StyleSheet.create({
   },
   cardIconeTexto: { fontSize: 16 },
   cardTitulo: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '800' },
+
+  legenda: { color: colors.textLight, fontSize: 11, marginTop: -spacing.sm },
+
+  filtroLegenda: { color: colors.textLight, fontSize: 11, marginTop: -spacing.sm },
+  filtroLinha: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  filtroChip: {
+    minWidth: 44,
+    minHeight: hitSize.min,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: borderRadius.round,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+  },
+  filtroChipAtivo: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filtroChipTexto: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
+  filtroChipTextoAtivo: { color: colors.white, fontWeight: '800' },
+
+  ticket: {
+    borderLeftWidth: 3,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: borderRadius.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    gap: 4,
+  },
+  ticketTitulo: { color: colors.text, fontSize: 13, fontWeight: '800' },
+  ticketTexto: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
+  ticketSugestao: { color: colors.secondary, fontSize: 12, fontWeight: '700', lineHeight: 17 },
+
+  diaTitulo: { color: colors.text, fontSize: 13, fontWeight: '800' },
 
   dica: { color: colors.textLight, fontSize: 11, textAlign: 'center', marginTop: -spacing.sm },
 

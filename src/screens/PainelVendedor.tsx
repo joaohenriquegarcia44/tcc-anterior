@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React from "react";
 import {
   View,
   Text,
@@ -6,12 +6,9 @@ import {
   ScrollView,
   StyleSheet,
   TouchableOpacity,
-  Alert,
   RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { collection, getDocs, deleteDoc, doc, query, where, getDoc } from "firebase/firestore";
-import { db, auth } from "../database/database";
 import { colors, spacing, borderRadius, shadows, typography } from "../styles/theme";
 import FoodImage from "../components/FoodImage";
 import PrimaryButton from "../components/PrimaryButton";
@@ -19,118 +16,65 @@ import EmptyState from "../components/EmptyState";
 import LoadingState from "../components/LoadingState";
 import HeaderVendedor from "../components/HeaderVendedor";
 import BottomNavigation from "../components/BottomNavigation";
+import EstoqueAlerta from "../components/EstoqueAlerta";
 import { ABAS_VENDEDOR } from "../navigation/tabs";
+import { usePainelVendedorLogic } from "../hooks/usePainelVendedorLogic";
 
 export default function PainelVendedor({ navigation }: any) {
-  const [lanches, setLanches] = useState<any[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const {
+    lanches,
+    refreshing,
+    error,
+    loading,
+    sections,
+    buscarLanches,
+    onRefresh,
+    deletarLanche,
+  } = usePainelVendedorLogic(navigation);
 
-  useEffect(() => {
-    verificarPermissao();
-  }, []);
+  const renderItem = ({ item }: any) => {
+    const precoBase = Number(item.preco) || 0;
+    const temPromocao = item.promocao === true;
+    const temPrecoPromocional = temPromocao && Number(item.precoPromocional) > 0;
+    const precoFinal = temPrecoPromocional ? Number(item.precoPromocional) : precoBase;
+    const descontoPercentual =
+      temPrecoPromocional && precoBase > 0
+        ? Math.round(((precoBase - precoFinal) / precoBase) * 100)
+        : 0;
+    const temControleDeEstoque =
+      item.quantidadeDisponivel !== undefined &&
+      item.quantidadeDisponivel !== null &&
+      Number.isFinite(Number(item.quantidadeDisponivel));
+    const estoque = temControleDeEstoque ? Number(item.quantidadeDisponivel) : null;
 
-  // Permissão: apenas administering lanches (papel === "admin") entra aqui.
-  async function verificarPermissao() {
-    if (!auth.currentUser) {
-      navigation.replace("Login");
-      return;
-    }
-    try {
-      const userRef = doc(db, "usuarios", auth.currentUser.uid);
-      const userSnap = await getDoc(userRef);
-      const papel = userSnap.data()?.papel;
-      if (papel !== "admin") {
-        Alert.alert("Acesso negado", "Você não tem permissão para acessar esta área.");
-        navigation.goBack();
-        return;
-      }
-      buscarLanches();
-    } catch (error) {
-      console.log(error);
-      Alert.alert("Erro", "Não foi possível verificar permissão.");
-      navigation.goBack();
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  const buscarLanches = useCallback(async () => {
-    setError(null);
-    try {
-      const user = auth.currentUser;
-      if (!user) {
-        Alert.alert("Erro", "Usuário não logado");
-        setError("Usuário não autenticado");
-        return;
-      }
-      const q = query(collection(db, "lanches"), where("userId", "==", user.uid));
-      const snapshot = await getDocs(q);
-      const lista = snapshot.docs.map((docItem) => ({ id: docItem.id, ...docItem.data() }));
-      setLanches(lista);
-    } catch (err: any) {
-      console.error("❌ Erro ao buscar lanches:", err);
-      setError(err.message || "Erro desconhecido");
-      Alert.alert("Erro", "Não foi possível carregar seus lanches.");
-    }
-  }, []);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await buscarLanches();
-    setRefreshing(false);
-  };
-
-  const deletarLanche = (id: string) => {
-    Alert.alert("Excluir", "Deseja excluir este lanche?", [
-      { text: "Cancelar", style: "cancel" },
-      {
-        text: "Excluir",
-        onPress: async () => {
-          try {
-            await deleteDoc(doc(db, "lanches", id));
-            setLanches((prev) => prev.filter((item) => item.id !== id));
-            Alert.alert("Sucesso", "Lanche excluído");
-          } catch (error: any) {
-            Alert.alert("Erro ao deletar", error.message || "Sem permissão");
-          }
-        },
-      },
-    ]);
-  };
-
-  const salgados = lanches.filter(
-    (l) => (l.categorias && l.categorias.includes("lanche")) || (!l.categorias && l.categoria === "lanche")
-  );
-  const doces = lanches.filter(
-    (l) => (l.categorias && l.categorias.includes("doce")) || (!l.categorias && l.categoria === "doce")
-  );
-  const bebidas = lanches.filter(
-    (l) => (l.categorias && l.categorias.includes("bebida")) || (!l.categorias && l.categoria === "bebida")
-  );
-  const promocoes = lanches.filter((l) => l.promocao === true);
-
-  const sections = [
-    { title: "🍔 Salgados", data: salgados, color: colors.primary },
-    { title: "🥤 Bebidas", data: bebidas, color: colors.secondary },
-    { title: "🍰 Doces", data: doces, color: colors.primaryLight },
-    { title: "🔥 Promoções", data: promocoes, color: colors.secondary },
-  ].filter((section) => section.data.length > 0);
-
-  const renderItem = ({ item }: any) => (
+    return (
     <View style={styles.card}>
       <FoodImage uri={item.imagem} style={styles.imagem} radius={0} fallbackIcon="🍔" />
       <View style={styles.cardContent}>
         <Text style={styles.nome} numberOfLines={1}>{item.nome}</Text>
         <View style={styles.priceRow}>
-          <Text style={styles.preco}>R$ {Number(item.preco || 0).toFixed(2)}</Text>
-          {item.promocao && (
+          {temPrecoPromocional && (
+            <Text style={styles.precoAntigo}>R$ {precoBase.toFixed(2)}</Text>
+          )}
+          <Text style={styles.preco}>R$ {precoFinal.toFixed(2)}</Text>
+          {temPromocao && (
             <View style={styles.promoTag}>
-              <Text style={styles.promoTagText}>OFF</Text>
+              <Text style={styles.promoTagText}>
+                {descontoPercentual > 0 ? `-${descontoPercentual}%` : "OFF"}
+              </Text>
             </View>
           )}
         </View>
+        {estoque !== null && (
+          <Text
+            style={[
+              styles.estoque,
+              estoque <= 0 ? styles.estoqueZerado : estoque <= 2 ? styles.estoqueBaixo : null,
+            ]}
+          >
+            {estoque <= 0 ? "Esgotado" : `Estoque: ${estoque}`}
+          </Text>
+        )}
         <View style={styles.botoes}>
           <TouchableOpacity
             style={styles.editar}
@@ -145,7 +89,8 @@ export default function PainelVendedor({ navigation }: any) {
         </View>
       </View>
     </View>
-  );
+    );
+  };
 
   if (loading) {
     return (
@@ -207,6 +152,8 @@ export default function PainelVendedor({ navigation }: any) {
             </EmptyState>
           ) : (
             <>
+              <EstoqueAlerta style={styles.alertaEstoque} />
+
               {sections.map((section) => (
                 <View key={section.title} style={styles.section}>
                   <View style={styles.sectionHeader}>
@@ -274,6 +221,12 @@ const styles = StyleSheet.create({
   },
   sectionContadorTexto: { fontSize: 12, fontWeight: "800", color: colors.white },
 
+  alertaEstoque: { marginBottom: spacing.xl },
+
+  estoque: { fontSize: 12, fontWeight: "700", color: colors.success },
+  estoqueBaixo: { color: colors.warning },
+  estoqueZerado: { color: colors.danger },
+
   card: {
     width: 158,
     backgroundColor: colors.card,
@@ -286,8 +239,13 @@ const styles = StyleSheet.create({
   imagem: { width: "100%", height: 100 },
   cardContent: { padding: spacing.md, gap: 6 },
   nome: { fontSize: 14, fontWeight: "700", color: colors.text },
-  priceRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  priceRow: { flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: 6 },
   preco: { fontSize: 14, fontWeight: "800", color: colors.primaryText },
+  precoAntigo: {
+    fontSize: 11,
+    color: colors.textLight,
+    textDecorationLine: "line-through",
+  },
   promoTag: {
     backgroundColor: "rgba(255,196,0,0.15)",
     paddingHorizontal: 6,

@@ -147,6 +147,22 @@ export function useCriarLancheLogic(navigation: any) {
       Alert.alert('Erro', 'Selecione pelo menos uma categoria');
       return;
     }
+    if (promocao) {
+      const precoBase = parseFloat(preco);
+      const precoPromo = parseFloat(precoPromocional);
+      if (!precoPromocional || isNaN(precoPromo)) {
+        Alert.alert('Erro', 'Informe o preço promocional');
+        return;
+      }
+      if (precoPromo <= 0) {
+        Alert.alert('Erro', 'O preço promocional deve ser maior que zero');
+        return;
+      }
+      if (precoPromo >= precoBase) {
+        Alert.alert('Erro', 'O preço promocional deve ser menor que o preço original');
+        return;
+      }
+    }
 
     setLoading(true);
     try {

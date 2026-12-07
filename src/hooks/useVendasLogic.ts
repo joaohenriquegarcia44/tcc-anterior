@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
-import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
 import { db, auth } from '../database/database';
 import { STATUS_VALIDOS } from '../services/statusPedido';
+import {
+  analisarDemanda,
+  chaveDia,
+  paraData,
+  type PedidoAnalise,
+  type ResultadoAnalise,
+} from '../services/analiseDemanda';
 
 export { STATUS_VALIDOS };
+
+/** Quantas semanas de histórico alimentam a análise de demanda (média por dia da semana). */
+const HISTORICO_DIAS = 84;
 
 /** Janelas oferecidas no seletor de período. */
 export const PERIODOS = [
@@ -12,6 +22,9 @@ export const PERIODOS = [
   { dias: 30, rotulo: 'Últimos 30 dias' },
   { dias: 90, rotulo: 'Últimos 90 dias' },
 ];
+
+/** Todos os dias da semana, começando na segunda (ordem de leitura). */
+const TODOS_OS_DIAS = [1, 2, 3, 4, 5, 6, 0];
 
 export type PontoVenda = {
   data: Date;
@@ -27,29 +40,6 @@ export type ProdutoVendido = {
   quantidade: number;
   variacao: number;
 };
-
-/** Pedido já normalizado: dia em string + itens agregados por produto. */
-type VendaBruta = {
-  chave: string;
-  total: number;
-  itens: Record<string, { nome: string; imagem?: string; qtd: number }>;
-};
-
-/** Aceita Timestamp do Firestore, Date ou string. */
-function paraData(valor: any): Date | null {
-  if (!valor) return null;
-  if (typeof valor.toDate === 'function') return valor.toDate();
-  if (valor instanceof Date) return valor;
-  const d = new Date(valor);
-  return isNaN(d.getTime()) ? null : d;
-}
-
-/** Dia local em "AAAA-MM-JJ" — comparável como string e estável por fuso. */
-function chaveDia(d: Date): string {
-  const mes = String(d.getMonth() + 1).padStart(2, '0');
-  const dia = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${mes}-${dia}`;
-}
 
 function rotuloDia(d: Date): string {
   const dia = String(d.getDate()).padStart(2, '0');
@@ -84,8 +74,10 @@ export function useVendasLogic(navigation: any) {
   const [carregando, setCarregando] = useState(true);
   const [atualizando, setAtualizando] = useState(false);
   const [permitido, setPermitido] = useState(false);
-  const [vendas, setVendas] = useState<VendaBruta[]>([]);
+  const [vendas, setVendas] = useState<PedidoAnalise[]>([]);
   const [erro, setErro] = useState<string | null>(null);
+  const [diasIncluidos, setDiasIncluidos] = useState<number[]>(TODOS_OS_DIAS);
+  const [recarregar, setRecarregar] = useState(0);
 
   // 1 · Permissão: só quem tem usuarios/{uid}.papel === 'admin' entra aqui.
   useEffect(() => {
@@ -119,73 +111,87 @@ export function useVendasLogic(navigation: any) {
     };
   }, [navigation]);
 
-  const carregar = useCallback(async () => {
+  // Assinatura em tempo real: cada pagamento confirmado (status `pago`) entra
+  // no painel na hora, sem depender da retirada nem de refresh manual.
+  useEffect(() => {
+    if (!permitido) return;
+
     const user = auth.currentUser;
     if (!user) return;
 
-    try {
-      setErro(null);
+    let ativo = true;
+    setErro(null);
 
-      // Precisamos do período atual e do anterior para comparar: 2x a janela.
-      const limite = new Date();
-      limite.setHours(0, 0, 0, 0);
-      limite.setDate(limite.getDate() - dias * 2);
+    // Período atual + anterior para comparar (2x a janela). Nunca menos que
+    // o histórico mínimo: os tickets por dia da semana precisam de semanas
+    // suficientes mesmo quando o seletor está em 7 dias.
+    const limite = new Date();
+    limite.setHours(0, 0, 0, 0);
+    limite.setDate(limite.getDate() - Math.max(dias * 2, HISTORICO_DIAS));
 
-      const q = query(
-        collection(db, 'pedidos'),
-        where('vendedorId', '==', user.uid),
-        where('status', 'in', STATUS_VALIDOS),
-        where('criadoEm', '>=', limite)
-      );
-      const snapshot = await getDocs(q);
+    const q = query(
+      collection(db, 'pedidos'),
+      where('vendedorId', '==', user.uid),
+      where('status', 'in', STATUS_VALIDOS),
+      where('criadoEm', '>=', limite)
+    );
 
-      const brutas: VendaBruta[] = [];
-      snapshot.docs.forEach((doc) => {
-        const pedido: any = doc.data();
-        const data = paraData(pedido.criadoEm);
-        if (!data) return;
+    const inscricao = onSnapshot(
+      q,
+      (snapshot) => {
+        if (!ativo) return;
 
-        // Os itens vêm desnormalizados no pedido (nome e imagem inclusos),
-        // então não precisamos buscar na coleção lanches.
-        const itens: VendaBruta['itens'] = {};
-        (Array.isArray(pedido.lanches) ? pedido.lanches : []).forEach((item: any) => {
-          const qtd = Number(item?.quantidade) || 0;
-          if (!item?.id || qtd <= 0) return;
-          itens[item.id] = {
-            nome: item.nome || 'Lanche',
-            imagem: item.imagem || undefined,
-            qtd: (itens[item.id]?.qtd || 0) + qtd,
-          };
+        const brutas: PedidoAnalise[] = [];
+        snapshot.docs.forEach((doc) => {
+          const pedido: any = doc.data();
+          const data = paraData(pedido.criadoEm);
+          if (!data) return;
+
+          // Os itens vêm desnormalizados no pedido (nome e imagem inclusos),
+          // então não precisamos buscar na coleção lanches.
+          const itens: PedidoAnalise['itens'] = {};
+          (Array.isArray(pedido.lanches) ? pedido.lanches : []).forEach((item: any) => {
+            const qtd = Number(item?.quantidade) || 0;
+            if (!item?.id || qtd <= 0) return;
+            itens[item.id] = {
+              nome: item.nome || 'Lanche',
+              imagem: item.imagem || undefined,
+              quantidade: (itens[item.id]?.quantidade || 0) + qtd,
+            };
+          });
+
+          brutas.push({
+            data,
+            chave: chaveDia(data),
+            total: Number(pedido.total) || 0,
+            itens,
+          });
         });
 
-        brutas.push({
-          chave: chaveDia(data),
-          total: Number(pedido.total) || 0,
-          itens,
-        });
-      });
+        setVendas(brutas);
+        setCarregando(false);
+        setAtualizando(false);
+      },
+      (e: any) => {
+        if (!ativo) return;
+        console.log('Erro ao carregar vendas:', e);
+        // O Firestore recusa a consulta enquanto o índice composto não existe;
+        // esconder isso atrás de um "erro genérico" só custava tempo de depuração.
+        const mensagem =
+          typeof e?.message === 'string' && /index|índice/i.test(e.message)
+            ? 'Falta um índice no Firestore para esta consulta. Rode: firebase deploy --only firestore:indexes'
+            : 'Não foi possível carregar suas vendas agora.';
+        setErro(mensagem);
+        setCarregando(false);
+        setAtualizando(false);
+      }
+    );
 
-      setVendas(brutas);
-    } catch (e: any) {
-      console.log('Erro ao carregar vendas:', e);
-      // O Firestore recusa a consulta enquanto o índice composto não existe;
-      // esconder isso atrás de um "erro genérico" só custava tempo de depuração.
-      const mensagem =
-        typeof e?.message === 'string' && /index|índice/i.test(e.message)
-          ? 'Falta um índice no Firestore para esta consulta. Rode: firebase deploy --only firestore:indexes'
-          : 'Não foi possível carregar suas vendas agora.';
-      setErro(mensagem);
-    } finally {
-      setCarregando(false);
-      setAtualizando(false);
-    }
-  }, [dias]);
-
-  useEffect(() => {
-    if (!permitido) return;
-    setCarregando(true);
-    carregar();
-  }, [permitido, carregar]);
+    return () => {
+      ativo = false;
+      inscricao();
+    };
+  }, [permitido, dias, recarregar]);
 
   // 2 · Séries diárias — um bucket por dia do período, zerados quando não houve venda.
   const serie = useMemo<PontoVenda[]>(() => {
@@ -268,12 +274,19 @@ export function useVendasLogic(navigation: any) {
     hoje.setHours(0, 0, 0, 0);
     const inicio = new Date(hoje);
     inicio.setDate(inicio.getDate() - (dias - 1));
+    // A janela anterior precisa ser só do mesmo tamanho: como agora buscamos
+    // mais histórico para a análise de demanda, sem este limite a "variação"
+    // compararia o período com meses de vendas antigas.
+    const anterior = new Date(hoje);
+    anterior.setDate(anterior.getDate() - (dias * 2 - 1));
     const chaveInicio = chaveDia(inicio);
+    const chaveAnterior = chaveDia(anterior);
 
     const mapa = new Map<string, { nome: string; imagem?: string; atual: number; anterior: number }>();
 
     vendas.forEach((venda) => {
       const dentroDoPeriodo = venda.chave >= chaveInicio;
+      const naJanelaAnterior = venda.chave >= chaveAnterior && venda.chave < chaveInicio;
       Object.entries(venda.itens).forEach(([id, item]) => {
         const registro = mapa.get(id) || {
           nome: item.nome,
@@ -281,8 +294,8 @@ export function useVendasLogic(navigation: any) {
           atual: 0,
           anterior: 0,
         };
-        if (dentroDoPeriodo) registro.atual += item.qtd;
-        else registro.anterior += item.qtd;
+        if (dentroDoPeriodo) registro.atual += item.quantidade;
+        else if (naJanelaAnterior) registro.anterior += item.quantidade;
         mapa.set(id, registro);
       });
     });
@@ -301,34 +314,11 @@ export function useVendasLogic(navigation: any) {
       .slice(0, 6);
   }, [vendas, dias]);
 
-  /** Mesma origem do topProdutos, mas sem o corte em 6: a pizza precisa do total. */
-  const fatiasProduto = useMemo(() => {
-    const hoje = new Date();
-    hoje.setHours(0, 0, 0, 0);
-    const inicio = new Date(hoje);
-    inicio.setDate(inicio.getDate() - (dias - 1));
-    const chaveInicio = chaveDia(inicio);
-
-    const mapa = new Map<string, { nome: string; quantidade: number }>();
-
-    vendas.forEach((venda) => {
-      if (venda.chave < chaveInicio) return;
-      Object.entries(venda.itens).forEach(([id, item]) => {
-        const registro = mapa.get(id) || { nome: item.nome, quantidade: 0 };
-        registro.quantidade += item.qtd;
-        mapa.set(id, registro);
-      });
-    });
-
-    return Array.from(mapa.entries())
-      .map(([id, r]) => ({ id, nome: r.nome, quantidade: r.quantidade }))
-      .filter((p) => p.quantidade > 0)
-      .sort((a, b) => b.quantidade - a.quantidade);
-  }, [vendas, dias]);
-
-  const totalItensPeriodo = useMemo(
-    () => fatiasProduto.reduce((soma, f) => soma + f.quantidade, 0),
-    [fatiasProduto]
+  // 5 · Análise de demanda: acompanha o período escolhido (7/30/90) e o filtro
+  // de dias da semana que o vendedor marcou.
+  const analise = useMemo<ResultadoAnalise>(
+    () => analisarDemanda(vendas, { historicoDias: dias, diasIncluidos }),
+    [vendas, dias, diasIncluidos]
   );
 
   const periodo = useMemo(
@@ -340,10 +330,21 @@ export function useVendasLogic(navigation: any) {
     if (novoDias !== dias) setDias(novoDias);
   }
 
-  const atualizar = useCallback(async () => {
+  /** Liga/desliga um dia da semana no cálculo (nunca deixa ficar vazio). */
+  const alternarDiaIncluido = useCallback((dia: number) => {
+    setDiasIncluidos((prev) => {
+      if (prev.includes(dia)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((d) => d !== dia);
+      }
+      return [...prev, dia];
+    });
+  }, []);
+
+  const atualizar = useCallback(() => {
     setAtualizando(true);
-    await carregar();
-  }, [carregar]);
+    setRecarregar((n) => n + 1);
+  }, []);
 
   return {
     carregando,
@@ -353,11 +354,12 @@ export function useVendasLogic(navigation: any) {
     dias,
     periodo,
     trocarPeriodo,
+    diasIncluidos,
+    alternarDiaIncluido,
     atualizar,
     resumo,
     serie,
     topProdutos,
-    fatiasProduto,
-    totalItensPeriodo,
+    analise,
   };
 }

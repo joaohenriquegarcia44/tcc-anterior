@@ -30,6 +30,7 @@ import ComboBuilder from "../components/ComboBuilder";
 import QuaseFavoritos from "../components/QuaseFavoritos";
 import StatusCard from "../components/StatusCard";
 import IntervaloCard from "../components/IntervaloCard";
+import EstoqueAlerta from "../components/EstoqueAlerta";
 import EmptyState from "../components/EmptyState";
 import LoadingState from "../components/LoadingState";
 import { useStatusLancheriaLogic } from "../hooks/useStatusLancheriaLogic";
@@ -171,6 +172,13 @@ export default function Home({ navigation }: any) {
 
           <SearchBar value={searchText} onChangeText={setSearchText} style={styles.busca} />
         </View>
+
+        {/* Aviso de estoque só para quem vende. */}
+        {ehVendedor && (
+          <View style={styles.bloco}>
+            <EstoqueAlerta />
+          </View>
+        )}
 
         {/* 1 · COMO TÁ SEU DIA? */}
         <View style={styles.bloco}>

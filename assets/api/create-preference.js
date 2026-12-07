@@ -1,4 +1,4 @@
-const { MercadoPagoConfig, Preference } = require('mercadopago');
+const { MercadoPagoConfig, Payment } = require('mercadopago');
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -18,43 +18,37 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: 'Token não configurado' });
   }
 
-  const { total, itens, pedidoId } = req.body;
+  const { total, itens, pedidoId, email } = req.body;
   if (!total || !itens || !itens.length || !pedidoId) {
     return res.status(400).json({ error: 'Dados incompletos' });
   }
+  if (!email) {
+    return res.status(400).json({ error: 'E-mail do comprador é obrigatório' });
+  }
 
   const client = new MercadoPagoConfig({ accessToken });
-  const preference = new Preference(client);
+  const payment = new Payment(client);
 
   try {
+    const descricao = itens
+      .map(item => `${item.quantidade}x ${item.nome}`)
+      .join(', ')
+      .slice(0, 200);
+
     const body = {
-      items: itens.map(item => ({
-        title: item.nome,
-        quantity: Number(item.quantidade),
-        unit_price: Number(item.preco),
-        currency_id: 'BRL',
-      })),
-      payment_methods: {
-        excluded_payment_methods: [],
-        excluded_payment_types: [],
-        installments: 1,
-      },
-      // 🔥 FORÇA O PAGAMENTO VIA PIX
-      point_of_interaction: {
-        type: 'CHECKOUT_PIX',
-      },
-      back_urls: {
-        success: 'allanches://pagamento?status=approved',
-        failure: 'allanches://pagamento?status=rejected',
-        pending: 'allanches://pagamento?status=pending',
-      },
-      auto_return: 'approved',
+      transaction_amount: Number(total),
+      description: descricao || 'Pedido',
+      payment_method_id: 'pix',
       external_reference: pedidoId,
       notification_url: `https://${req.headers.host}/api/webhook`,
+      payer: { email },
     };
 
-    const response = await preference.create({ body });
-    console.log('✅ Preferência criada:', response.id);
+    const response = await payment.create({
+      body,
+      requestOptions: { idempotencyKey: pedidoId },
+    });
+    console.log('✅ Pagamento PIX criado:', response.id);
 
     // Extrai os dados do PIX (QR Code base64 e texto)
     const qrCodeBase64 = response.point_of_interaction?.transaction_data?.qr_code_base64 || null;
@@ -66,13 +60,14 @@ module.exports = async (req, res) => {
     }
 
     res.status(200).json({
+      paymentId: response.id,
       preferenceId: response.id,
       qrCode: `data:image/png;base64,${qrCodeBase64}`,
       qrCodeText,
       externalReference: pedidoId,
     });
   } catch (error) {
-    console.error('❌ Erro ao criar preferência:', error);
+    console.error('❌ Erro ao criar pagamento PIX:', error);
     res.status(500).json({ error: 'Erro interno ao criar pagamento' });
   }
 };

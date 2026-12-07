@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db } from '../database/database';
+import { STATUS_DESCARTADOS } from '../services/statusPedido';
 
 const DIAS_SEMANA = 7;
-const STATUS_IGNORADOS = ['cancelado', 'recusado'];
+const STATUS_IGNORADOS: readonly string[] = STATUS_DESCARTADOS;
 
 export type ItemRanking = {
   id: string;
